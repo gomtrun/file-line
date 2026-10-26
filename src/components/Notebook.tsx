@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { confirm } from "@tauri-apps/plugin-dialog";
 import WindowDialog, { type Rect } from "./WindowDialog";
-import type { Note, Todo, Countdown } from "../types";
+import type { Note, Todo, Countdown, TrashEntry } from "../types";
 import TodoFields, { todoDraftOf } from "./TodoFields";
 import CountdownFields, {
   countdownDraftOf,
@@ -151,6 +152,42 @@ function IconCheck() {
   );
 }
 
+/** 返回首页（左箭头） */
+function IconBack() {
+  return (
+    <svg viewBox="0 0 1024 1024" width="15" height="15" aria-hidden>
+      <path
+        d="M384 512L731.733333 202.666667c17.066667-14.933333 19.2-42.666667 4.266667-59.733334-14.933333-17.066667-42.666667-19.2-59.733333-4.266666l-384 341.333333c-10.666667 8.533333-14.933333 19.2-14.933334 32s4.266667 23.466667 14.933334 32l384 341.333333c8.533333 6.4 19.2 10.666667 27.733333 10.666667 12.8 0 23.466667-4.266667 32-14.933333 14.933333-17.066667 14.933333-44.8-4.266667-59.733334L384 512z"
+        {...P}
+      />
+    </svg>
+  );
+}
+
+/** 清空回收站（垃圾桶 + 波纹） */
+function IconEmptyTrash() {
+  return (
+    <svg viewBox="0 0 1024 1024" width="15" height="15" aria-hidden>
+      <path
+        d="M901.3 504.8l-76.3-150c-13.4-26.3-40-42.6-69.5-42.6H639c-1.1 0-2-0.9-2-2V120.6c0-31.1-25.3-56.3-56.3-56.3h-90c-31.1 0-56.3 25.3-56.3 56.3v189.6c0 1.1-0.9 2-2 2H315.8c-29.5 0-56.1 16.3-69.5 42.6l-76.3 150c-9.2 18.1-8.4 39.3 2.2 56.6 10.3 16.8 27.9 27 47.4 27.6-4.8 101-38.3 205.9-90.2 279.5-12.5 17.8-14.1 40.8-4.1 60.1 10 19.3 29.7 31.3 51.5 31.3h601.5c35 0 66-23.6 75.2-57.4 15.5-56.5 28.4-107.9 29.4-164.9C884 685 874 636 852.9 589c19-1.1 36.1-11.2 46.2-27.6 10.6-17.3 11.4-38.5 2.2-56.6z m-681.4 25.4l76.3-150c3.8-7.4 11.3-12 19.6-12h116.4c32 0 58-26 58-58V120.6c0-0.1 0.2-0.3 0.3-0.3h90c0.1 0 0.3 0.2 0.3 0.3v189.6c0 32 26 58 58 58h116.4c8.3 0 15.8 4.6 19.6 12l76.3 150c0.2 0.3 0.5 1-0.1 2s-1.3 1-1.7 1H221.7c-0.4 0-1.1 0-1.7-1-0.6-1-0.3-1.7-0.1-2zM827 736.6c-0.9 50.5-12.9 98.3-27.4 151.1-2.6 9.5-11.3 16.2-21.2 16.2H651.8c11.3-22.3 18.5-44 23.1-61.2 7.1-26.7 10.7-53.5 10.6-78-0.1-17.1-15.5-30.1-32.4-27.4-13.6 2.2-23.6 14-23.6 27.8 0.1 42.7-14.1 98.2-42.7 138.8H406.2c15.2-21.7 26.1-43.8 33.6-61.9 10-24.3 17.4-49.7 21.2-72.5 2.8-17-10.4-32.5-27.6-32.5-13.6 0-25.3 9.8-27.6 23.3-2.8 16.6-8.3 37.7-17.7 60.4-10.1 24.6-27.8 58.1-55.6 83.3H176.9c-0.5 0-1.2 0-1.8-1.1-0.6-1.1-0.2-1.6 0.1-2 29.7-42.1 54.8-94.5 72.5-151.4 16.2-52.1 25.7-106.9 28-160.3h514.6C816 635.6 828 684 827 736.6z"
+        {...P}
+      />
+    </svg>
+  );
+}
+
+/** 还原（回流箭头） */
+function IconRestore() {
+  return (
+    <svg viewBox="0 0 1024 1024" width="15" height="15" aria-hidden>
+      <path
+        d="M853.333333 245.333333H245.333333l93.866667-93.866666c12.8-12.8 12.8-34.133333 0-46.933334-12.8-12.8-34.133333-12.8-46.933333 0l-145.066667 145.066667c-12.8 12.8-12.8 34.133333 0 46.933333l145.066667 145.066667c6.4 6.4 14.933333 10.666667 23.466666 10.666667s17.066667-4.266667 23.466667-10.666667c12.8-12.8 12.8-34.133333 0-46.933333L256 311.466667h597.333333c6.4 0 10.666667 4.266667 10.666667 10.666666v426.666667c0 6.4-4.266667 10.666667-10.666667 10.666667H170.666667c-17.066667 0-32 14.933333-32 32s14.933333 32 32 32h682.666666c40.533333 0 74.666667-34.133333 74.666667-74.666667V320c0-40.533333-34.133333-74.666667-74.666667-74.666667z"
+        {...P}
+      />
+    </svg>
+  );
+}
+
 /** 新增倒计时（表盘 icon，与入口卡片同款） */
 function IconCountdownNew() {
   return (
@@ -214,6 +251,11 @@ export default function Notebook({
   onReorderCountdown,
   onDeleteCountdown,
   onEditCountdown,
+  trash,
+  onEmptyTrash,
+  onRestore,
+  onRestoreAll,
+  onRemoveTrash,
   z,
   onFocus,
   onClose,
@@ -254,11 +296,23 @@ export default function Notebook({
     countdownId: string,
     draft: ReturnType<typeof countdownDraftOf>
   ) => void;
+  /** 回收站内容（删除的便笺 / 待办 / 倒计时） */
+  trash: TrashEntry[];
+  /** 清空回收站（Notebook 内已有二次确认） */
+  onEmptyTrash: () => void;
+  /** 恢复单条：还原到对应列表并移出回收站 */
+  onRestore: (id: string) => void;
+  /** 还原全部（Notebook 内已有二次确认） */
+  onRestoreAll: () => void;
+  /** 单条彻底删除：移出回收站 */
+  onRemoveTrash: (id: string) => void;
   z?: number;
   onFocus?: () => void;
   onClose: () => void;
 }) {
   const [tab, setTab] = useState<TabKey>("all");
+  /** 视图：main = 笔记本首页，trash = 回收站（左右布局保持一致） */
+  const [view, setView] = useState<"main" | "trash">("main");
   const [selected, setSelected] = useState<{
     kind: "note" | "todo" | "countdown";
     id: string;
@@ -270,6 +324,35 @@ export default function Notebook({
   const dragRef = useRef<{ id: string } | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropAt, setDropAt] = useState<number | null>(null);
+  // 删除角标：垃圾桶按钮右上角的「+N」红点（弹入 → 停留 → 弹出）
+  const [badge, setBadge] = useState<{
+    n: number;
+    seq: number;
+    leaving?: boolean;
+  } | null>(null);
+  const badgeHideT = useRef(0);
+  const badgeOutT = useRef(0);
+
+  /** 删除内容时调用：右上角 +N 提示，累计计数，1.4s 无新增后弹出消失 */
+  const bumpBadge = () => {
+    setBadge((b) => ({ n: (b?.n ?? 0) + 1, seq: (b?.seq ?? 0) + 1 }));
+    window.clearTimeout(badgeHideT.current);
+    window.clearTimeout(badgeOutT.current);
+    badgeHideT.current = window.setTimeout(() => {
+      // 先切退场动画，播完再卸载
+      setBadge((b) => (b ? { ...b, leaving: true } : b));
+      badgeOutT.current = window.setTimeout(() => setBadge(null), 240);
+    }, 1400);
+  };
+
+  // 卸载清计时器（弹窗关闭时角标不再残留）
+  useEffect(
+    () => () => {
+      window.clearTimeout(badgeHideT.current);
+      window.clearTimeout(badgeOutT.current);
+    },
+    []
+  );
 
   // 便笺：置顶的一组在最前，其余保持（可拖拽调整的）列表顺序
   const orderedNotes = [...notes].sort((a, b) =>
@@ -345,6 +428,12 @@ export default function Notebook({
     setSelected(null);
   }, [tab]);
 
+  // 切换视图（首页 ↔ 回收站）：丢弃草稿与选中
+  useEffect(() => {
+    setDraft(null);
+    setSelected(null);
+  }, [view]);
+
   // 切换选中项：丢弃上一份草稿
   useEffect(() => {
     setDraft(null);
@@ -395,6 +484,57 @@ export default function Notebook({
     else onReorder(d.id, at);
   };
 
+  // ---------- 回收站视图（左右布局与首页一致，内容只读） ----------
+  const trashRows: Row[] = trash.map((t) =>
+    t.kind === "note"
+      ? ({ kind: "note", note: t.note } as Row)
+      : t.kind === "todo"
+        ? ({ kind: "todo", todo: t.todo } as Row)
+        : ({ kind: "countdown", countdown: t.countdown } as Row)
+  );
+  const trashDeletedAt = (id: string): number => {
+    const t = trash.find((e) => e.id === id);
+    return t ? t.deletedAt : 0;
+  };
+  const trashCurrent =
+    trashRows.find(
+      (r) =>
+        r.kind === selected?.kind &&
+        (r.kind === "note"
+          ? r.note.id === selected.id
+          : r.kind === "todo"
+            ? r.todo.id === selected.id
+            : r.countdown.id === selected.id)
+    ) ?? null;
+
+  /** 清空回收站：二次确认后交 App 清空 */
+  const clearTrash = async () => {
+    const ok = await confirm(
+      "清空后回收站里的所有内容将彻底删除，无法找回。是否继续？",
+      {
+        title: "清空回收站",
+        kind: "warning",
+        okLabel: "清空",
+        cancelLabel: "取消",
+      }
+    );
+    if (ok) onEmptyTrash();
+  };
+
+  /** 还原全部：二次确认后交 App 批量还原 */
+  const restoreAll = async () => {
+    const ok = await confirm(
+      "将把回收站里的所有内容还原回笔记本。是否继续？",
+      {
+        title: "还原全部",
+        kind: "info",
+        okLabel: "还原",
+        cancelLabel: "取消",
+      }
+    );
+    if (ok) onRestoreAll();
+  };
+
   return (
     <WindowDialog
       id="notebook-dialog"
@@ -408,33 +548,54 @@ export default function Notebook({
       onFocus={onFocus}
       headRight={
         <>
-          {/* 便笺按钮：与原来一致（图标 + 「新增便笺」） */}
-          <button
-            className="wdlg-btn wdlg-wide"
-            onClick={() => setSelected({ kind: "note", id: onCreate() })}
-            title="新增便笺"
-          >
-            <IconNew />
-            新增便笺
-          </button>
-          {/* 待办按钮：同款样式（颜色与「新增便笺」一致，不做绿色语义） */}
-          <button
-            className="wdlg-btn wdlg-wide"
-            onClick={() => setSelected({ kind: "todo", id: onCreateTodo() })}
-            title="新增待办"
-          >
-            <IconTodoNew />
-            新增待办
-          </button>
-          {/* 倒计时按钮：同款样式（表盘 icon） */}
-          <button
-            className="wdlg-btn wdlg-wide"
-            onClick={() => setSelected({ kind: "countdown", id: onCreateCountdown() })}
-            title="新增倒计时"
-          >
-            <IconCountdownNew />
-            新增倒计时
-          </button>
+          {view === "main" && (
+            <>
+              {/* 回收站入口：按钮区最左侧（进入回收站后隐藏，由内容区按钮返回） */}
+              <button
+                className="wdlg-btn"
+                onClick={() => setView("trash")}
+                title="回收站"
+                aria-label="回收站"
+              >
+                <IconTrash />
+                {badge && (
+                  <span
+                    key={badge.seq}
+                    className={"nb-trash-badge" + (badge.leaving ? " leaving" : "")}
+                  >
+                    +{badge.n}
+                  </span>
+                )}
+              </button>
+              {/* 便笺按钮：与原来一致（图标 + 「新增便笺」） */}
+              <button
+                className="wdlg-btn wdlg-wide"
+                onClick={() => setSelected({ kind: "note", id: onCreate() })}
+                title="新增便笺"
+              >
+                <IconNew />
+                新增便笺
+              </button>
+              {/* 待办按钮：同款样式（颜色与「新增便笺」一致，不做绿色语义） */}
+              <button
+                className="wdlg-btn wdlg-wide"
+                onClick={() => setSelected({ kind: "todo", id: onCreateTodo() })}
+                title="新增待办"
+              >
+                <IconTodoNew />
+                新增待办
+              </button>
+              {/* 倒计时按钮：同款样式（表盘 icon） */}
+              <button
+                className="wdlg-btn wdlg-wide"
+                onClick={() => setSelected({ kind: "countdown", id: onCreateCountdown() })}
+                title="新增倒计时"
+              >
+                <IconCountdownNew />
+                新增倒计时
+              </button>
+            </>
+          )}
         </>
       }
     >
@@ -443,27 +604,134 @@ export default function Notebook({
           className={"nb-list" + (dragId ? " sorting" : "")}
           ref={listRef}
         >
-          <div className="nb-tabs">
-            {TABS.map((t) => (
-              <button
-                key={t.key}
-                className={"nb-tab" + (t.key === tab ? " on" : "")}
-                onClick={() => setTab(t.key)}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
-          {rows.length === 0 && (
-            <div className="nb-empty">
-              {tab === "todo"
-                ? "还没有待办"
-                : tab === "countdown"
-                  ? "还没有倒计时"
-                  : "还没有便笺"}
-            </div>
-          )}
-          {rows.map((r, i) => {
+          {view === "trash" ? (
+            <>
+              {/* 回收站操作行：左侧返回首页，右侧「还原」+「清空」（均有二次确认） */}
+              <div className="nb-trash-bar">
+                <button
+                  className="nb-trash-act"
+                  onClick={() => setView("main")}
+                  title="返回"
+                >
+                  <IconBack />
+                  返回
+                </button>
+                <div className="nb-trash-group">
+                  <button
+                    className="nb-trash-act"
+                    onClick={restoreAll}
+                    disabled={trash.length === 0}
+                    title="还原全部内容"
+                  >
+                    <IconRestore />
+                    恢复
+                  </button>
+                  <button
+                    className="nb-trash-act danger"
+                    onClick={clearTrash}
+                    disabled={trash.length === 0}
+                    title="清空回收站"
+                  >
+                    <IconEmptyTrash />
+                    清空
+                  </button>
+                </div>
+              </div>
+              {trash.length === 0 && (
+                <div className="nb-empty">回收站是空的</div>
+              )}
+              {trashRows.map((r) => {
+                const isNote = r.kind === "note";
+                const isTodo = r.kind === "todo";
+                const id = isNote
+                  ? r.note.id
+                  : isTodo
+                    ? r.todo.id
+                    : r.countdown.id;
+                return (
+                  <div
+                    key={id}
+                    className={
+                      "nb-row" +
+                      (trashCurrent &&
+                      r.kind === selected?.kind &&
+                      id === selected.id
+                        ? " on"
+                        : "")
+                    }
+                    onClick={() => setSelected({ kind: r.kind, id })}
+                  >
+                    <div className="nb-row-main">
+                      <div className="nb-row-text">
+                        <span
+                          className={
+                            "nb-kind" +
+                            (isNote ? "" : isTodo ? " todo" : " countdown")
+                          }
+                        >
+                          {isNote ? "便笺" : isTodo ? "待办" : "限时"}
+                        </span>
+                        {isNote
+                          ? preview(r.note.text)
+                          : isTodo
+                            ? r.todo.title || "（无标题）"
+                            : r.countdown.title || "（无标题）"}
+                      </div>
+                      <div className="nb-row-time">
+                        删除于 {stamp(trashDeletedAt(id))}
+                      </div>
+                    </div>
+                    <div className="nb-row-ops">
+                      <button
+                        className="nb-op icon"
+                        title="恢复"
+                        aria-label="恢复"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRestore(id);
+                        }}
+                      >
+                        <IconRestore />
+                      </button>
+                      <button
+                        className="nb-op icon danger"
+                        title="彻底删除"
+                        aria-label="彻底删除"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRemoveTrash(id);
+                        }}
+                      >
+                        <IconTrash />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </>
+          ) : (
+            <>
+              <div className="nb-tabs">
+                {TABS.map((t) => (
+                  <button
+                    key={t.key}
+                    className={"nb-tab" + (t.key === tab ? " on" : "")}
+                    onClick={() => setTab(t.key)}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+              {rows.length === 0 && (
+                <div className="nb-empty">
+                  {tab === "todo"
+                    ? "还没有待办"
+                    : tab === "countdown"
+                      ? "还没有倒计时"
+                      : "还没有便笺"}
+                </div>
+              )}
+              {rows.map((r, i) => {
             const isNote = r.kind === "note";
             const isTodo = r.kind === "todo";
             const isCountdown = r.kind === "countdown";
@@ -495,7 +763,7 @@ export default function Notebook({
                   setSelected({ kind: r.kind, id })
                 }
               >
-                {canDrag ? (
+                {canDrag && (
                   <span
                     className="nb-grip"
                     title="拖动调整顺序"
@@ -507,9 +775,6 @@ export default function Notebook({
                   >
                     <IconDrag />
                   </span>
-                ) : (
-                  // 占位：全部 Tab / 已完成待办不支持拖拽，保持行首对齐
-                  <span className="nb-grip empty" />
                 )}
                 {!isNote && isTodo && (
                   <button
@@ -588,6 +853,7 @@ export default function Notebook({
                     aria-label="删除"
                     onClick={(e) => {
                       e.stopPropagation();
+                      bumpBadge();
                       if (isNote) onDelete(id);
                       else if (isTodo) onDeleteTodo(id);
                       else onDeleteCountdown(id);
@@ -599,9 +865,51 @@ export default function Notebook({
               </div>
             );
           })}
+            </>
+          )}
         </div>
         <div className="nb-content">
-          {current ? (
+          {view === "trash" ? (
+            trashCurrent ? (
+              /* 回收站：内容只读展示（标题 / 正文 / 删除信息） */
+              <div className="nb-readonly">
+                <div className="nb-ro-title">
+                  {trashCurrent.kind === "note"
+                    ? "便笺"
+                    : trashCurrent.kind === "todo"
+                      ? trashCurrent.todo.title || "（无标题）"
+                      : trashCurrent.countdown.title || "（无标题）"}
+                </div>
+                <div className="nb-ro-meta">
+                  删除于 {stamp(trashDeletedAt(
+                    trashCurrent.kind === "note"
+                      ? trashCurrent.note.id
+                      : trashCurrent.kind === "todo"
+                        ? trashCurrent.todo.id
+                        : trashCurrent.countdown.id
+                  ))}
+                  {trashCurrent.kind === "todo" && trashCurrent.todo.done
+                    ? " · 已完成"
+                    : ""}
+                </div>
+                <div className="nb-ro-body">
+                  {trashCurrent.kind === "note"
+                    ? trashCurrent.note.text || "（无内容）"
+                    : trashCurrent.kind === "todo"
+                      ? trashCurrent.todo.text || "（无内容）"
+                      : trashCurrent.countdown.text || "（无内容）"}
+                </div>
+              </div>
+            ) : (
+              <div className="nb-placeholder">
+                <div className="nb-ph-text">
+                  {trash.length === 0
+                    ? "回收站是空的"
+                    : "请选择左侧内容查看"}
+                </div>
+              </div>
+            )
+          ) : current ? (
             current.kind === "todo" ? (
               <div className="nb-todo-edit">
                 <TodoFields

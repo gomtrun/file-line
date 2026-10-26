@@ -61,7 +61,7 @@ interface Props {
   width: number;
   size: SizeKey;
   x: number;
-  /** 双击：打开编辑弹窗 */
+  /** 单击 / 双击：打开编辑弹窗 */
   onEdit: (item: Item) => void;
   /** 右键：与其它卡片相同的上下文菜单 */
   onContextMenu: (e: React.MouseEvent, item: Item) => void;
@@ -84,9 +84,7 @@ export default function NoteCard({
   onPinDown,
 }: Props) {
   const rotRef = useRef<HTMLDivElement>(null);
-  const [copied, setCopied] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const clickTimer = useRef<number>(0);
   const lastClickT = useRef(0);
   const downPt = useRef<{ x: number; y: number; t: number } | null>(null);
   const dragStarted = useRef(false);
@@ -129,16 +127,6 @@ export default function NoteCard({
       spring.destroy();
     };
   }, [tilt]);
-
-  const doCopy = async () => {
-    try {
-      await api.copyText(text);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1400);
-    } catch (e) {
-      console.error(e);
-    }
-  };
 
   // 拖出：作为文字拖进输入框，松手即粘贴
   const startTextDrag = () => {
@@ -198,16 +186,13 @@ export default function NoteCard({
     if (e.button !== 0) return;
     const now = performance.now();
     if (now - d.t > 600) return; // 长按忽略
-    // 双击：编辑（右键同效果）
+    // 单击即打开便笺；双击的第二击不重复触发（弹窗已由第一击打开/置顶）
     if (now - lastClickT.current < 300) {
       lastClickT.current = 0;
-      window.clearTimeout(clickTimer.current);
-      onEdit(item);
       return;
     }
     lastClickT.current = now;
-    window.clearTimeout(clickTimer.current);
-    clickTimer.current = window.setTimeout(doCopy, 300);
+    onEdit(item);
   };
 
   const pinY = ropeY(x, width) - PIN_ABOVE;
@@ -256,7 +241,6 @@ export default function NoteCard({
             <div className={"note-text" + (text ? "" : " empty")}>
               {text || "（空便笺）"}
             </div>
-            {copied && <div className="copied-tip">已复制</div>}
             <button
               className="card-x"
               onPointerDown={(e) => e.stopPropagation()}

@@ -3,6 +3,7 @@ import type { Item } from "../types";
 import {
   cardWidth,
   countdownCardHeight,
+  itemWidth,
   noteCardHeight,
   photoMaxHeight,
   todoCardHeight,
@@ -61,6 +62,8 @@ export default function OverflowFan({
                 transform: `rotate(${ang}deg) translateY(${Math.abs(ang) * 0.6}px)`,
                 zIndex: i + 1,
                 ...(isWide ? { ["--fan-h"]: `${fanH}px` } : {}),
+                // 图片卡宽按宽高比变化（上限 2 倍），其余与 fan-zone 默认同宽
+                ["--card-w" as string]: `${itemWidth(it, size)}px`,
               }}
             >
               <CardContent item={it} />

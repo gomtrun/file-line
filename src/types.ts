@@ -65,3 +65,9 @@ export interface Item {
   /** 倒计时卡片关联的倒计时 id（kind === "countdown" 时必有） */
   countdownId?: string;
 }
+
+/** 回收站条目：笔记本里删除的便笺 / 待办 / 倒计时，保留删除时的完整数据 */
+export type TrashEntry =
+  | { id: string; kind: "note"; note: Note; deletedAt: number }
+  | { id: string; kind: "todo"; todo: Todo; deletedAt: number }
+  | { id: string; kind: "countdown"; countdown: Countdown; deletedAt: number };

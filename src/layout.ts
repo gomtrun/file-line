@@ -38,21 +38,33 @@ export function spacing(size: SizeKey): number {
   return cardWidth(size) + CARD_GAP;
 }
 
-/** 卡片宽度（按类型）：普通 / 便笺 / 待办 / 倒计时 / 便笺管理入口 */
-export function itemWidth(kind: Item["kind"], size: SizeKey): number {
-  if (kind === "note") return noteCardWidth(size);
-  if (kind === "todo") return todoCardWidth(size);
-  if (kind === "countdown") return countdownCardWidth(size);
-  if (kind === "entry") return entryCardWidth(size);
+/** 图片卡宽度上限：普通卡宽的 2 倍 */
+export const IMAGE_W_MAX_RATIO = 2;
+
+/** 图片卡实际宽度：按图片宽高比推导——高度被 photo-h 钳住时图片的显示宽度，
+ *  再加白框（--card-frame 5px）+ 内衬（--card-pad 6px）各两份。
+ *  上限 2×普通卡宽（横图不无限变宽），竖图 / 缺尺寸时回落普通卡宽。 */
+export function imageCardWidth(item: Item, size: SizeKey): number {
+  const cw = cardWidth(size);
+  const t = item.thumb;
+  if (item.kind !== "image" || !t || !t.w || !t.h) return cw;
+  const inner = photoMaxHeight(size) * (t.w / t.h);
+  const frame = (5 + 6) * 2;
+  return Math.round(Math.min(cw * IMAGE_W_MAX_RATIO, Math.max(cw, inner + frame)));
+}
+
+/** 卡片宽度（按类型）：普通 / 图片 / 便笺 / 待办 / 倒计时 / 便笺管理入口 */
+export function itemWidth(item: Item, size: SizeKey): number {
+  if (item.kind === "note") return noteCardWidth(size);
+  if (item.kind === "todo") return todoCardWidth(size);
+  if (item.kind === "countdown") return countdownCardWidth(size);
+  if (item.kind === "entry") return entryCardWidth(size);
+  if (item.kind === "image") return imageCardWidth(item, size);
   return cardWidth(size);
 }
 
 /** 相邻两张卡片的中心距（半宽和 + 固定间隙；宽卡片不再显得离邻居更近） */
-export function pitchBetween(
-  a: Item["kind"],
-  b: Item["kind"],
-  size: SizeKey
-): number {
+export function pitchBetween(a: Item, b: Item, size: SizeKey): number {
   return (itemWidth(a, size) + itemWidth(b, size)) / 2 + CARD_GAP;
 }
 
@@ -148,18 +160,18 @@ export function ropeY(x: number, width: number): number {
 
 /**
  * 可见卡片数：从绳尾（最右）向前按各卡实际宽度累计，两侧各留 100px 白边。
- * 便笺 / 入口卡更宽，同样屏宽下放下的张数会略少——按真实宽度算才不越界。
+ * 便笺 / 入口卡 / 宽图片卡更宽，同样屏宽下放下的张数会略少——按真实宽度算才不越界。
  */
 export function visibleCapacity(
-  kinds: Item["kind"][],
+  items: Item[],
   width: number,
   size: SizeKey
 ): number {
   const budget = width - 200;
   let used = -CARD_GAP;
   let n = 0;
-  for (let i = kinds.length - 1; i >= 0; i--) {
-    const w = itemWidth(kinds[i], size);
+  for (let i = items.length - 1; i >= 0; i--) {
+    const w = itemWidth(items[i], size);
     const next = used + (n > 0 ? CARD_GAP : 0) + w;
     // 至少保底一张（与旧行为一致：max(3, …) 兜底窄屏）
     if (n > 0 && next > budget) break;
@@ -174,17 +186,17 @@ export function visibleCapacity(
  * 取代旧的等距 visibleX——宽卡片与普通卡的间隙从此一致。
  */
 export function visibleCenters(
-  kinds: Item["kind"][],
+  items: Item[],
   width: number,
   size: SizeKey
 ): number[] {
-  const n = kinds.length;
+  const n = items.length;
   if (n === 0) return [];
   let total = -CARD_GAP;
-  for (const k of kinds) total += itemWidth(k, size) + CARD_GAP;
+  for (const it of items) total += itemWidth(it, size) + CARD_GAP;
   let x = (width - total) / 2;
-  return kinds.map((k) => {
-    const w = itemWidth(k, size);
+  return items.map((it) => {
+    const w = itemWidth(it, size);
     const c = x + w / 2;
     x += w + CARD_GAP;
     return c;

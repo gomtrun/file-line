@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import Clothespin from "./Clothespin";
 import CardContent from "./CardContent";
 import { Spring } from "../spring";
-import { photoMaxHeight, ropeY, ROPE_TOP, PIN_ABOVE, SizeKey, cardWidth, REVEAL_BASE } from "../layout";
+import { photoMaxHeight, ropeY, ROPE_TOP, PIN_ABOVE, SizeKey, itemWidth, REVEAL_BASE } from "../layout";
 import { api } from "../api";
 import { startDrag } from "@crabnebula/tauri-plugin-drag";
 import { isReordering } from "../reorderGuard";
@@ -30,7 +30,8 @@ export default function PeggedCard({ item, width, size, x, onContextMenu, onRemo
   const downPt = useRef<{ x: number; y: number; t: number; path: string } | null>(null);
   const dragStarted = useRef(false);
 
-  const cw = cardWidth(size);
+  // 卡宽：图片卡按宽高比变化（上限 2 倍），其余按类型
+  const cw = itemWidth(item, size);
   const ph = photoMaxHeight(size);
   const tilt = item.tilt;
 

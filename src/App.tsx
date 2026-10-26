@@ -9,7 +9,6 @@ import NoteCard from "./components/NoteCard";
 import TodoCard from "./components/TodoCard";
 import NoteEditor from "./components/NoteEditor";
 import TodoEditor from "./components/TodoEditor";
-import TodoDetail from "./components/TodoDetail";
 import TodoReminder from "./components/TodoReminder";
 import CountdownEditor from "./components/CountdownEditor";
 import CountdownCard from "./components/CountdownCard";
@@ -25,7 +24,7 @@ import {
   countdownDraftOf,
   type CountdownDraft,
 } from "./components/CountdownFields";
-import type { Item, Note, Todo, Countdown } from "./types";
+import type { Item, Note, Todo, Countdown, TrashEntry } from "./types";
 import { api } from "./api";
 import type { NoteFile } from "./api";
 import {
@@ -33,6 +32,7 @@ import {
   DOCK_MAX,
   entryCardHeight,
   entryCardWidth,
+  itemWidth,
   NAME_SECOND_LINE,
   noteCardHeight,
   noteCardWidth,
@@ -142,6 +142,72 @@ export default function App() {
   const [countdowns, setCountdowns] = useState<Countdown[]>([]);
   const countdownsRef = useRef<Countdown[]>([]);
   countdownsRef.current = countdowns;
+  // ---------- 回收站（笔记本删除的内容，localStorage 持久化） ----------
+  const [trash, setTrash] = useState<TrashEntry[]>(() => {
+    try {
+      const raw = localStorage.getItem("notebook-trash");
+      return raw ? (JSON.parse(raw) as TrashEntry[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const trashRef = useRef<TrashEntry[]>([]);
+  trashRef.current = trash;
+  useEffect(() => {
+    try {
+      localStorage.setItem("notebook-trash", JSON.stringify(trash));
+    } catch {
+      /* 存储失败忽略：回收站仅影响展示，不影响主数据 */
+    }
+  }, [trash]);
+  /** 回收站 → 清空（Notebook 里有二次确认） */
+  const emptyTrash = useCallback(() => setTrash([]), []);
+  /** 回收站 → 恢复（支持批量）：还原到对应列表并移出回收站 */
+  const restoreTrash = useCallback((ids: string[]) => {
+    if (ids.length === 0) return;
+    const s = new Set(ids);
+    const entries = trashRef.current.filter((t) => s.has(t.id));
+    if (entries.length === 0) return;
+    // filter 谓词不保留联合窄化，这里用显式守卫取出各类型条目
+    const noteEntries = entries.filter(
+      (e): e is Extract<TrashEntry, { kind: "note" }> => e.kind === "note"
+    );
+    const todoEntries = entries.filter(
+      (e): e is Extract<TrashEntry, { kind: "todo" }> => e.kind === "todo"
+    );
+    const countdownEntries = entries.filter(
+      (e): e is Extract<TrashEntry, { kind: "countdown" }> =>
+        e.kind === "countdown"
+    );
+    setNotes((prev) => {
+      const known = new Set(prev.map((n) => n.id));
+      return [...prev, ...noteEntries.filter((e) => !known.has(e.note.id)).map((e) => e.note)];
+    });
+    setTodos((prev) => {
+      const known = new Set(prev.map((t) => t.id));
+      return [...prev, ...todoEntries.filter((e) => !known.has(e.todo.id)).map((e) => e.todo)];
+    });
+    setCountdowns((prev) => {
+      const known = new Set(prev.map((c) => c.id));
+      return [
+        ...prev,
+        ...countdownEntries
+          .filter((e) => !known.has(e.countdown.id))
+          .map((e) => e.countdown),
+      ];
+    });
+    setTrash((prev) => prev.filter((t) => !s.has(t.id)));
+  }, []);
+  /** 回收站 → 还原全部（Notebook 里有二次确认） */
+  const restoreAllTrash = useCallback(
+    () => restoreTrash(trashRef.current.map((t) => t.id)),
+    [restoreTrash]
+  );
+  /** 回收站 → 单条彻底删除（移出回收站，不再还原） */
+  const removeTrash = useCallback(
+    (id: string) => setTrash((prev) => prev.filter((t) => t.id !== id)),
+    []
+  );
   // 倒计时编辑弹窗（可同时开多个；同一倒计时只开一个，重复触发就是置顶）
   const [countdownEditors, setCountdownEditors] = useState<
     { countdownId: string; cardId: string; draft: CountdownDraft; creating: boolean }[]
@@ -154,7 +220,6 @@ export default function App() {
   >([]);
   const todoEditorsRef = useRef(todoEditors);
   todoEditorsRef.current = todoEditors;
-  const [todoDetailId, setTodoDetailId] = useState<string | null>(null);
   // ---------- 待办提醒 ----------
   const [reminder, setReminder] = useState<ReminderTarget | null>(null);
   const [reminderRect, setReminderRect] = useState<Rect | null>(null);
@@ -184,7 +249,6 @@ export default function App() {
   const editorKey = (noteId: string) => `editor:${noteId}`;
   const todoEditorKey = (todoId: string) => `todo-editor:${todoId}`;
   const countdownEditorKey = (countdownId: string) => `countdown-editor:${countdownId}`;
-  const TODO_DETAIL_KEY = "todo-detail";
   const NOTEBOOK_KEY = "notebook";
   // 便笺 / 笔记本弹窗矩形（按 id 分开存，两个弹窗可同时打开）
   const [dlgRects, setDlgRects] = useState<Record<string, Rect>>({});
@@ -208,10 +272,6 @@ export default function App() {
   );
   const notebookRect = useCallback(
     (r: Rect | null) => reportRect(NOTEBOOK_KEY, r),
-    [reportRect]
-  );
-  const todoDetailRect = useCallback(
-    (r: Rect | null) => reportRect(TODO_DETAIL_KEY, r),
     [reportRect]
   );
   const reminderRectFor = useCallback(
@@ -258,7 +318,6 @@ export default function App() {
     editors.length > 0 ||
     todoEditors.length > 0 ||
     countdownEditors.length > 0 ||
-    todoDetailId != null ||
     notebookOpen;
   const anyModalRef = useRef(false);
   anyModalRef.current = anyModal;
@@ -924,12 +983,11 @@ export default function App() {
     return id;
   }, [addTodoCard, cancelHide, newTodo, openTodoEditor, reveal]);
 
-  /** 双击待办卡片 / 菜单「编辑待办」/ 详情弹窗「编辑」：打开编辑窗 */
+  /** 单击 / 双击待办卡片 / 菜单「编辑待办」：打开编辑窗 */
   const editTodoCard = useCallback(
     (todoId: string) => {
       const t = todosRef.current.find((x) => x.id === todoId);
       if (!t) return;
-      setTodoDetailId(null);
       openTodoEditor(t.id, "", todoDraftOf(t), false);
     },
     [openTodoEditor]
@@ -1073,24 +1131,20 @@ export default function App() {
     [addNoteCard, reveal, showToast]
   );
 
-  /** 笔记本 → 删除（二次确认：绳上卡片一起删） */
+  /** 笔记本 → 删除：不二次确认，直接进回收站（绳上卡片一起删） */
   const deleteNote = useCallback(
-    async (noteId: string) => {
-      const ok = await confirm(
-        "删除后，绳子上挂着的该便笺卡片也会一起删除。是否继续？",
-        {
-          title: "删除便笺",
-          kind: "warning",
-          okLabel: "删除",
-          cancelLabel: "取消",
-        }
-      );
-      if (!ok) return;
+    (noteId: string) => {
+      const n = notesRef.current.find((x) => x.id === noteId);
+      if (!n) return;
+      setTrash((prev) => [
+        { id: noteId, kind: "note", note: n, deletedAt: Date.now() },
+        ...prev,
+      ]);
       const ids = itemsRef.current
         .filter((i) => i.noteId === noteId)
         .map((i) => i.id);
       if (ids.length > 0) removeItems(ids);
-      setNotes((prev) => prev.filter((n) => n.id !== noteId));
+      setNotes((prev) => prev.filter((x) => x.id !== noteId));
     },
     [removeItems]
   );
@@ -1199,24 +1253,20 @@ export default function App() {
     [addTodoCard, reveal, showToast]
   );
 
-  /** 笔记本 → 删除（二次确认：绳上卡片一起删） */
+  /** 笔记本 → 删除：不二次确认，直接进回收站（绳上卡片一起删） */
   const deleteTodo = useCallback(
-    async (todoId: string) => {
-      const ok = await confirm(
-        "删除后，绳子上挂着的该待办卡片也会一起删除。是否继续？",
-        {
-          title: "删除待办",
-          kind: "warning",
-          okLabel: "删除",
-          cancelLabel: "取消",
-        }
-      );
-      if (!ok) return;
+    (todoId: string) => {
+      const t = todosRef.current.find((x) => x.id === todoId);
+      if (!t) return;
+      setTrash((prev) => [
+        { id: todoId, kind: "todo", todo: t, deletedAt: Date.now() },
+        ...prev,
+      ]);
       const ids = itemsRef.current
         .filter((i) => i.todoId === todoId)
         .map((i) => i.id);
       if (ids.length > 0) removeItems(ids);
-      setTodos((prev) => prev.filter((t) => t.id !== todoId));
+      setTodos((prev) => prev.filter((x) => x.id !== todoId));
     },
     [removeItems]
   );
@@ -1331,19 +1381,15 @@ export default function App() {
     [addCountdownCard, reveal, showToast]
   );
 
-  /** 笔记本 → 删除（二次确认：绳上卡片一起删） */
+  /** 笔记本 → 删除：不二次确认，直接进回收站（绳上卡片一起删） */
   const deleteCountdown = useCallback(
-    async (countdownId: string) => {
-      const ok = await confirm(
-        "删除后，绳子上挂着的该倒计时卡片也会一起删除。是否继续？",
-        {
-          title: "删除倒计时",
-          kind: "warning",
-          okLabel: "删除",
-          cancelLabel: "取消",
-        }
-      );
-      if (!ok) return;
+    (countdownId: string) => {
+      const c = countdownsRef.current.find((x) => x.id === countdownId);
+      if (!c) return;
+      setTrash((prev) => [
+        { id: countdownId, kind: "countdown", countdown: c, deletedAt: Date.now() },
+        ...prev,
+      ]);
       const ids = itemsRef.current
         .filter((i) => i.countdownId === countdownId)
         .map((i) => i.id);
@@ -1351,7 +1397,7 @@ export default function App() {
       setCountdownEditors((prev) =>
         prev.filter((e) => e.countdownId !== countdownId)
       );
-      setCountdowns((prev) => prev.filter((c) => c.id !== countdownId));
+      setCountdowns((prev) => prev.filter((x) => x.id !== countdownId));
     },
     [removeItems]
   );
@@ -1417,7 +1463,7 @@ export default function App() {
         ...(isNote
           ? [
               {
-                label: "编辑便笺（双击）",
+                label: "编辑便笺",
                 bold: true,
                 onClick: () => editNoteCard(item),
               },
@@ -1425,13 +1471,9 @@ export default function App() {
           : isTodo
             ? [
                 {
-                  label: "编辑待办（双击）",
+                  label: "编辑待办",
                   bold: true,
                   onClick: () => item.todoId && editTodoCard(item.todoId),
-                },
-                {
-                  label: "查看详情（单击）",
-                  onClick: () => setTodoDetailId(item.todoId!),
                 },
                 {
                   label: todo?.done ? "取消完成待办" : "完成待办",
@@ -1441,7 +1483,7 @@ export default function App() {
             : isCountdown
               ? [
                   {
-                    label: "编辑倒计时（双击）",
+                    label: "编辑倒计时",
                     bold: true,
                     onClick: () =>
                       item.countdownId && editCountdownCard(item.countdownId),
@@ -1463,6 +1505,18 @@ export default function App() {
                   ]
                 : []),
             ]),
+        // 便笺 / 待办 / 倒计时卡片：与入口卡片同款，直接打开笔记本管理器
+        ...(isNote || isTodo || isCountdown
+          ? [
+              {
+                label: "打开笔记本",
+                onClick: () => {
+                  bringToFront(NOTEBOOK_KEY);
+                  setNotebookOpen(true);
+                },
+              },
+            ]
+          : []),
         {
           label: "取下",
           onClick: () => removeItems([item.id]),
@@ -1629,11 +1683,7 @@ export default function App() {
   // 入口卡片常驻绳尾：与普通卡片共用同一套布局（可见数 / 滚动 / 折叠堆叠）。
   // 「隐藏入口卡片」勾选后从布局中摘除——不占容量、不渲染、不进命中区
   const allItems = hideEntry ? items : [...items, entryItem];
-  const capacity = visibleCapacity(
-    allItems.map((it) => it.kind),
-    width,
-    size
-  );
+  const capacity = visibleCapacity(allItems, width, size);
   const visCount = Math.min(allItems.length, capacity);
   const maxScroll = Math.max(0, allItems.length - visCount);
   const sp = spacing(size);
@@ -1648,7 +1698,7 @@ export default function App() {
   // 平移距离必须按它算，否则整数格切换时整行会跳几 px
   const pitchIn =
     start > 0
-      ? pitchBetween(allItems[start - 1].kind, allItems[start].kind, size)
+      ? pitchBetween(allItems[start - 1], allItems[start], size)
       : sp;
   const shiftPx = (startFloat - start) * pitchIn;
   const visibleItems = allItems
@@ -1657,7 +1707,7 @@ export default function App() {
   // 可见卡片中心 x：按各自实际宽度铺开（相邻边缘间隙一致），整体居中。
   // 命中区 / 渲染 / 重排映射共用这一份，保证三处永远对齐
   const centers = visibleCenters(
-    visibleItems.map((v) => v.item.kind),
+    visibleItems.map((v) => v.item),
     width,
     size
   );
@@ -1878,7 +1928,10 @@ export default function App() {
                 ? countdownW
                 : v.item.kind === "entry"
                   ? entryW
-                  : cardW;
+                  : // 图片卡：卡宽按图片宽高比变化（上限 2 倍），命中区跟实际宽度走
+                    v.item.kind === "image"
+                    ? Math.round(itemWidth(v.item, size) * DOCK_MAX + 16)
+                    : cardW;
         const h =
           v.item.kind === "note"
             ? noteH
@@ -2088,7 +2141,6 @@ export default function App() {
                 x={x}
                 reorder={isReorder}
                 onPinDown={startReorder}
-                onOpenDetail={(it) => it.todoId && setTodoDetailId(it.todoId)}
                 onEdit={(it) => it.todoId && editTodoCard(it.todoId)}
                 // 打勾完成：标记完成，同时把这张卡片从绳上取下
                 onToggleDone={(tid, cid) => {
@@ -2171,21 +2223,16 @@ export default function App() {
           onFocus={() => bringToFront(countdownEditorKey(ed.countdownId))}
         />
       ))}
-      {todoDetailId && todoMap.has(todoDetailId) && (
-        <TodoDetail
-          todo={todoMap.get(todoDetailId)!}
-          onRect={todoDetailRect}
-          onEdit={() => editTodoCard(todoDetailId)}
-          z={zMap[TODO_DETAIL_KEY] ?? 0}
-          onFocus={() => bringToFront(TODO_DETAIL_KEY)}
-          onClose={() => setTodoDetailId(null)}
-        />
-      )}
       {notebookOpen && (
         <Notebook
           notes={notes}
           todos={todos}
           countdowns={countdowns}
+          trash={trash}
+          onEmptyTrash={emptyTrash}
+          onRestore={(id) => restoreTrash([id])}
+          onRestoreAll={restoreAllTrash}
+          onRemoveTrash={removeTrash}
           onRect={notebookRect}
           onCreate={createNote}
           onCreateTodo={createTodo}

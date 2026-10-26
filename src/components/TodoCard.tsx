@@ -53,9 +53,7 @@ interface Props {
   width: number;
   size: SizeKey;
   x: number;
-  /** 单击：打开详情弹窗（只展示标题和内容） */
-  onOpenDetail: (item: Item) => void;
-  /** 双击：打开编辑弹窗（与创建一样可修改） */
+  /** 单击 / 双击：打开编辑弹窗（与创建一样可修改） */
   onEdit: (item: Item) => void;
   /** 打勾：完成 / 取消完成（带上卡片 id，完成即把卡片从绳上取下） */
   onToggleDone: (todoId: string, cardId: string) => void;
@@ -73,7 +71,6 @@ export default function TodoCard({
   width,
   size,
   x,
-  onOpenDetail,
   onEdit,
   onToggleDone,
   onContextMenu,
@@ -83,9 +80,7 @@ export default function TodoCard({
   onPinDown,
 }: Props) {
   const rotRef = useRef<HTMLDivElement>(null);
-  const [copied, setCopied] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const clickTimer = useRef<number>(0);
   const lastClickT = useRef(0);
   const downPt = useRef<{ x: number; y: number; t: number } | null>(null);
   const dragStarted = useRef(false);
@@ -129,16 +124,6 @@ export default function TodoCard({
       spring.destroy();
     };
   }, [tilt]);
-
-  const doCopy = async () => {
-    try {
-      await api.copyText(`${title}\n${text}`.trim());
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1400);
-    } catch (e) {
-      console.error(e);
-    }
-  };
 
   // 拖出：作为文字拖进输入框，松手即粘贴
   const startTextDrag = () => {
@@ -195,17 +180,13 @@ export default function TodoCard({
     if (e.button !== 0) return;
     const now = performance.now();
     if (now - d.t > 600) return; // 长按忽略
-    // 双击：编辑（右键同效果）
+    // 单击即打开编辑弹窗；双击的第二击不重复触发（弹窗已由第一击打开）
     if (now - lastClickT.current < 300) {
       lastClickT.current = 0;
-      window.clearTimeout(clickTimer.current);
-      onEdit(item);
       return;
     }
     lastClickT.current = now;
-    window.clearTimeout(clickTimer.current);
-    // 单击：打开详情弹窗（只展示标题和内容）
-    clickTimer.current = window.setTimeout(() => onOpenDetail(item), 300);
+    onEdit(item);
   };
 
   const pinY = ropeY(x, width) - PIN_ABOVE;
@@ -255,7 +236,6 @@ export default function TodoCard({
               <div className="todo-title">{title || "（无标题）"}</div>
               <div className="todo-body">{text || "（无内容）"}</div>
             </div>
-            {copied && <div className="copied-tip">已复制</div>}
             {/* 悬浮：打勾（完成）在取消按钮旁边，绿色 icon */}
             <button
               className="card-check"

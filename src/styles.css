@@ -279,8 +279,9 @@ html[data-theme="dark"] .card::after {
 }
 
 .card-img {
-  /* 宽度按「卡片内容区」算：白框 + 内衬各留一份，
-     横图时左右留白与上下内衬一致（此前比内容区宽 8px，左右只剩 2px） */
+  /* 宽度按「卡片内容区」算：白框 + 内衬各留一份。
+     图片卡的卡宽（--card-w）已由 JS 按图片宽高比算好（上限 2 倍普通卡宽），
+     图片铺满内容区即可，不再超出卡片容器 */
   max-width: calc(var(--card-w) - (var(--card-frame) + var(--card-pad)) * 2);
   max-height: var(--photo-h);
   border-radius: 10px;
@@ -1371,6 +1372,8 @@ html[data-theme="dark"] .card-tile.entry {
   color: #555;
   cursor: pointer;
   box-shadow: 0 1px 3px rgba(96, 76, 20, 0.16);
+  /* 角标（回收站 +N）挂右上角的定位基准 */
+  position: relative;
   transition:
     background 0.12s,
     color 0.12s,
@@ -2005,32 +2008,6 @@ html[data-theme="dark"] .nb-empty {
   color: #c42b1c;
 }
 
-/* ---------- 待办详情弹窗（只展示标题和内容） ---------- */
-.todo-detail-body {
-  padding: 14px 16px;
-}
-.todo-detail-title {
-  font-size: 16px;
-  font-weight: 700;
-  color: #222;
-  margin-bottom: 10px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.todo-detail-text {
-  font-size: 13.5px;
-  line-height: 1.7;
-  color: #333;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-html[data-theme="dark"] .todo-detail-title {
-  color: #f0f0f2;
-}
-html[data-theme="dark"] .todo-detail-text {
-  color: #d8d8dc;
-}
-
 /* ---------- 待办提醒消息（到点顶部弹出，只展示消息本身） ---------- */
 /* 渲染在 .panel 之外：面板收起时（.panel.hidden 有位移变换）消息仍固定顶部 */
 .reminder-wrap {
@@ -2194,6 +2171,162 @@ html[data-theme="dark"] .reminder-btn.ghost:hover {
   /* 与列表顶部底色一致（.wdlg-body 渐变上沿） */
   background: #fdfdfe;
 }
+/* ---------- 回收站（与首页同一套左右布局） ---------- */
+/* 操作行：左侧「返回首页」，右侧「清空回收站」（替代 Tab 行的位置） */
+.nb-trash-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 2px 8px;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #fdfdfe;
+}
+/* 右侧按钮组（还原 + 清空） */
+.nb-trash-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+/* 删除提示角标：垃圾桶按钮右上角 +N 红点（弹入 → 停留 → 弹出） */
+.nb-trash-badge {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: #e5484d;
+  color: #fff;
+  font-size: 10.5px;
+  line-height: 17px;
+  text-align: center;
+  font-weight: 600;
+  pointer-events: none;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  animation: nbBadgeIn 0.28s cubic-bezier(0.3, 1.6, 0.5, 1) both;
+  z-index: 3;
+}
+.nb-trash-badge.leaving {
+  animation: nbBadgeOut 0.24s ease-in both;
+}
+@keyframes nbBadgeIn {
+  from {
+    transform: scale(0);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+@keyframes nbBadgeOut {
+  from {
+    transform: scale(1);
+    opacity: 1;
+  }
+  to {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+}
+.nb-trash-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(120, 96, 30, 0.28);
+  background: #fff;
+  color: #555;
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(96, 76, 20, 0.12);
+  transition:
+    background 0.12s,
+    color 0.12s,
+    border-color 0.12s;
+}
+.nb-trash-act:hover {
+  background: #f6efd2;
+  color: #333;
+  border-color: rgba(120, 96, 30, 0.42);
+}
+.nb-trash-act.danger:hover {
+  color: #c42b1c;
+}
+.nb-trash-act:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.nb-trash-act:disabled:hover {
+  background: #fff;
+  color: #555;
+  border-color: rgba(120, 96, 30, 0.28);
+}
+/* 右侧只读内容（回收站不可编辑） */
+.nb-readonly {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 2px;
+  min-height: 0;
+  overflow-y: auto;
+}
+.nb-ro-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #222;
+  word-break: break-all;
+}
+.nb-ro-meta {
+  font-size: 11px;
+  color: #999;
+}
+.nb-ro-body {
+  font-size: 13px;
+  line-height: 1.7;
+  color: #333;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+html[data-theme="dark"] .nb-trash-bar,
+html[data-theme="dark"] .nb-tabs {
+  /* 与 .wdlg-body 暗色渐变上沿同色，sticky 时不露亮块 */
+  background: #2b2b30;
+}
+html[data-theme="dark"] .nb-trash-act {
+  background: #3a3a41;
+  border-color: rgba(255, 244, 220, 0.18);
+  color: #e6e6ea;
+  box-shadow: none;
+}
+html[data-theme="dark"] .nb-trash-act:hover {
+  background: rgba(255, 244, 220, 0.1);
+  color: #fff;
+  border-color: rgba(224, 194, 106, 0.45);
+}
+html[data-theme="dark"] .nb-trash-act.danger:hover {
+  color: #ff7b6b;
+}
+html[data-theme="dark"] .nb-trash-act:disabled {
+  opacity: 0.4;
+}
+html[data-theme="dark"] .nb-trash-act:disabled:hover {
+  background: #3a3a41;
+  color: #e6e6ea;
+  border-color: rgba(255, 244, 220, 0.18);
+}
+html[data-theme="dark"] .nb-ro-title {
+  color: #f0f0f2;
+}
+html[data-theme="dark"] .nb-ro-body {
+  color: #d8d8dc;
+}
 .nb-tab {
   flex: 1;
   border: none;
@@ -2298,11 +2431,6 @@ html[data-theme="dark"] .reminder-btn.ghost:hover {
 }
 .nb-row.done .nb-row-time {
   color: #b5b5b5;
-}
-/* 不可拖拽的行（全部 Tab / 已完成待办）：占位把手保持行首对齐 */
-.nb-grip.empty {
-  cursor: default;
-  pointer-events: none;
 }
 /* 右侧待办编辑面板（与创建弹窗同一套字段） */
 .nb-todo-edit {
