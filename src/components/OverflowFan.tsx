@@ -17,17 +17,27 @@ export default function OverflowFan({
   items,
   x,
   size,
+  anchor = "tail",
 }: {
   items: Item[];
   x: number;
   size: SizeKey;
+  /** 贴近可见窗口的一端：左侧折叠区取尾部，右侧折叠区取头部 */
+  anchor?: "head" | "tail";
 }) {
   const hasItems = items.length > 0;
 
   if (!hasItems) return null;
 
-  // 叠放的卡片（最多 3 张，小角度错开模拟叠放）
-  const stack = items.slice(-3).reverse();
+  // 叠放的卡片（最多 3 张，小角度错开模拟叠放）。
+  // 取「贴近可见窗口」的 3 张而不是列表末尾的 3 张——滚动时折叠区从窗口
+  // 一侧增减，贴窗口取样才能每滚一格换一批，否则右侧堆叠会一直展示
+  // 绳尾固定的几张、顶张永远不变。
+  // 顶张 = 最贴近可见窗口的那张（刚折出去 / 最先回挂的），zIndex 最高：
+  //   左侧（tail）取尾部自然序；右侧（head）取头部后反序。
+  // 入口卡片常驻绳尾：右侧取头部反序后它自然排在最前 = 垫在最底层
+  const stack =
+    anchor === "head" ? items.slice(0, 3).reverse() : items.slice(-3);
   const angles = [-8, -2, 5];
 
   const style = {

@@ -182,6 +182,33 @@ export function visibleCapacity(
 }
 
 /**
+ * 当前窗口实际能挂下的张数：从 from 起向右按各卡真实宽度累计到预算为止。
+ * visibleCapacity 只对绳尾（scrollPx=0 的窗口）算了一次固定张数；
+ * 回看到更早的卡片时窗口内容不同（宽图片卡 / 便笺等），不能再沿用那份
+ * 固定张数——按真实宽度重新判断，放不下的折到右侧堆叠，否则会溢出屏外。
+ * 与 visibleCapacity 同预算口径（两侧各留 100px 白边）。
+ */
+export function fitCount(
+  items: Item[],
+  from: number,
+  width: number,
+  size: SizeKey
+): number {
+  const budget = width - 200;
+  let used = -CARD_GAP;
+  let n = 0;
+  for (let i = from; i < items.length; i++) {
+    const w = itemWidth(items[i], size);
+    const next = used + (n > 0 ? CARD_GAP : 0) + w;
+    // 至少保底一张（与 visibleCapacity 的兜底口径一致，由 n>0 判断防死屏）
+    if (n > 0 && next > budget) break;
+    used = next;
+    n++;
+  }
+  return Math.max(1, n);
+}
+
+/**
  * 可见卡片的中心 x 列表：按各自实际宽度铺开（相邻边缘留 CARD_GAP），整体居中。
  * 取代旧的等距 visibleX——宽卡片与普通卡的间隙从此一致。
  */

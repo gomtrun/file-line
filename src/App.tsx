@@ -28,10 +28,12 @@ import type { Item, Note, Todo, Countdown, TrashEntry } from "./types";
 import { api } from "./api";
 import type { NoteFile } from "./api";
 import {
+  CARD_GAP,
   cardWidth,
   DOCK_MAX,
   entryCardHeight,
   entryCardWidth,
+  fitCount,
   itemWidth,
   NAME_SECOND_LINE,
   noteCardHeight,
@@ -1701,8 +1703,16 @@ export default function App() {
       ? pitchBetween(allItems[start - 1], allItems[start], size)
       : sp;
   const shiftPx = (startFloat - start) * pitchIn;
+  // 当前窗口实际能挂下的张数：visCount 是按绳尾（scrollPx=0 的窗口）算好的
+  // 固定张数，卡片等宽时任何窗口同长自然成立；现在卡宽是动态的，回看到更早
+  // 卡片时窗口里可能是宽图片卡 / 便笺——沿用固定张数会超出绳界也不折叠，
+  // 必须按各卡真实宽度重新累计，放不下的折到右侧堆叠
+  const shownCount = Math.max(
+    0,
+    Math.min(allItems.length - start, fitCount(allItems, start, width, size))
+  );
   const visibleItems = allItems
-    .slice(start, start + visCount)
+    .slice(start, start + shownCount)
     .map((it, i) => ({ item: it, i }));
   // 可见卡片中心 x：按各自实际宽度铺开（相邻边缘间隙一致），整体居中。
   // 命中区 / 渲染 / 重排映射共用这一份，保证三处永远对齐
@@ -1712,7 +1722,7 @@ export default function App() {
     size
   );
   const folded = allItems.slice(0, start);
-  const foldedRight = allItems.slice(start + visCount);
+  const foldedRight = allItems.slice(start + shownCount);
   // 含绳尾入口卡片的全量列表（重排的槽位映射用；items 本身不含入口卡片）
   const allItemsRef = useRef<Item[]>([]);
   allItemsRef.current = allItems;
@@ -1721,19 +1731,32 @@ export default function App() {
   // 右键菜单（1000）、toast（900）也照常盖在卡片之上
   const entryZ = 10 + items.reduce((m, it) => Math.max(m, it.index), 0) + 1;
   // 夹子拖拽重排用的最新布局参数（window 监听 handler 通过 ref 读取）
-  const reorderLayoutRef = useRef({ centers, start, visCount, shiftPx });
-  reorderLayoutRef.current = { centers, start, visCount, shiftPx };
-  const halfSpan = ((visCount - 1) / 2) * spacing(size);
-  // 左右折叠堆叠与可见区对称摆放（各留一格间距），
-  // 并 clamp 到距屏幕边界 ≥ 20px（窄屏 / 半屏时不再贴边出屏）
+  const reorderLayoutRef = useRef({ centers, start, shownCount, shiftPx });
+  reorderLayoutRef.current = { centers, start, shownCount, shiftPx };
+  // 左右折叠堆叠贴着可见窗口的「真实」左右边缘摆放（各留一格间距 + 10px
+  // 观感余量，与旧等距口径的中心距 − 半宽和一致），
+  // 并 clamp 到距屏幕边界 ≥ 20px（窄屏 / 半屏时不再贴边出屏）。
+  // 不再用等距 halfSpan 推导——窗口里有宽卡（图片 / 便笺）时等距口径算出的
+  // 边界会偏小，折叠堆叠会压到最外圈的可见卡片上
   const FAN_EDGE = 20;
+  const fanW = cardWidth(size); // 折叠堆叠按普通卡宽度叠放
+  const leftEdge =
+    centers.length > 0
+      ? centers[0] - shiftPx - itemWidth(visibleItems[0].item, size) / 2
+      : width / 2;
+  const rightEdge =
+    centers.length > 0
+      ? centers[centers.length - 1] -
+        shiftPx +
+        itemWidth(visibleItems[visibleItems.length - 1].item, size) / 2
+      : width / 2;
   const fanX = Math.max(
-    FAN_EDGE + cardWidth(size) / 2,
-    width / 2 - halfSpan - spacing(size) - 10
+    FAN_EDGE + fanW / 2,
+    leftEdge - CARD_GAP - 10 - fanW / 2
   );
   const fanXRight = Math.min(
-    width - FAN_EDGE - cardWidth(size) / 2,
-    width / 2 + halfSpan + spacing(size) + 10
+    width - FAN_EDGE - fanW / 2,
+    rightEdge + CARD_GAP + 10 + fanW / 2
   );
   const panelH = panelHeight(size);
 
@@ -1839,7 +1862,7 @@ export default function App() {
     const L = reorderLayoutRef.current;
     // 可见槽位含绳尾入口卡片；它不参与重排——映射到它的槽位时
     // target 会越界（见下方 setItems 里的兜底），卡片排到它左侧即止
-    const count = Math.min(allItemsRef.current.length, L.visCount);
+    const count = Math.min(allItemsRef.current.length, L.shownCount);
     if (count > 0) {
       // 由鼠标 x 反解悬停的可见槽位：取中心离鼠标最近的槽位。
       // 各卡宽度不同（便笺 / 入口更宽），不能用等距公式反解
@@ -2087,7 +2110,8 @@ export default function App() {
     >
       <Rope width={width} active={dragHover} />
       <OverflowFan items={folded} x={fanX} size={size} />
-      <OverflowFan items={foldedRight} x={fanXRight} size={size} />
+      {/* 右侧折叠区贴近可见窗口的是头部（刚滚出可见区的那张在最前） */}
+      <OverflowFan items={foldedRight} x={fanXRight} size={size} anchor="head" />
       {visibleItems.map(({ item, i }) => {
         const isReorder = item.id === reorder?.id;
         const slotX = centers[i] - shiftPx;
