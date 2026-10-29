@@ -339,6 +339,9 @@ export default function App() {
   const hideTimer = useRef(0); // 闲置计时
   const animTimer = useRef(0); // 滑出动画后隐藏窗口
   const HIDE_DELAY = 1000; // 移出晾衣绳区域 1s 后隐藏（win/mac 同路径）
+  // 截图/复制唤出后鼠标不在绳上（panel-hover leave 不会到来），
+  // 先等 1s 再走 scheduleHide（叠加 HIDE_DELAY），合计约 2s 自动收起
+  const CLIP_IDLE_MS = 1000;
   const ANIM_MS = 1330;
 
   const cancelHide = useCallback(() => {
@@ -615,6 +618,12 @@ export default function App() {
     const un1 = listen<{ paths: string[] }>("clip-new", (e) => {
       addPaths(e.payload.paths, "clip");
       reveal(); // 截图进剪贴板 → 唤出绳子
+      // 唤出时鼠标不在绳上，panel-hover 的 leave 事件永远不会到来，
+      // 常规闲置隐藏不会被排定（绳子会一直挂着）——这里主动排定：
+      // CLIP_IDLE_MS 后走 scheduleHide（含悬停/拖拽/弹窗守卫，叠加
+      // HIDE_DELAY 合计约 2s 收起）。期间鼠标移入面板（enter →
+      // cancelHide）会取消该计时，之后由常规移出路径接管。
+      hideTimer.current = window.setTimeout(scheduleHide, CLIP_IDLE_MS);
     });
     const un2 = listen<string>("size-changed", (e) => {
       if (
