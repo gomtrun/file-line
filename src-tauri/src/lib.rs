@@ -10,7 +10,7 @@ use std::sync::Mutex;
 use tauri::{
     menu::{CheckMenuItem, Menu, MenuItem, Submenu},
     tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Wry,
 };
 
 /// 卡片大小，与前端 Layout 对应。
@@ -58,6 +58,9 @@ pub struct AppState {
     /// 不能依赖菜单项 is_checked()：Windows 点击时系统会先自动翻转勾选态，
     /// 读到的已是新值，取反会得到旧值（点了没反应）。这里显式维护并显式 set_checked
     pub hide_entry_cards: Mutex<bool>,
+    /// 界面语言（"zh" / "en"）：托盘菜单与前端共用的内存事实源。
+    /// None = 未持久化过，按系统地区推断（zh-* → zh，其它 → en）
+    pub lang: Mutex<Option<String>>,
 }
 
 /// 把主窗口铺满主显示器顶部。
@@ -224,6 +227,9 @@ struct Persisted {
     /// 隐藏晾衣绳上的特殊入口卡片（便笺管理入口），托盘菜单勾选
     #[serde(default, alias = "hideEntryCards")]
     hide_entry_cards: bool,
+    /// 界面语言（"zh" / "en"），缺省按系统地区推断
+    #[serde(default)]
+    lang: Option<String>,
     #[serde(default)]
     notes: Vec<PersistedNote>,
     #[serde(default)]
@@ -261,6 +267,7 @@ fn get_state(app: AppHandle) -> serde_json::Value {
         })).collect::<Vec<_>>(),
         "size": p.size,
         "hideEntryCards": p.hide_entry_cards,
+        "lang": p.lang,
         "notes": p.notes.iter().map(|n| serde_json::json!({
             "id": n.id,
             "text": n.text,
@@ -304,12 +311,15 @@ fn save_state(
     hide_entry_cards: bool,
 ) {
     let size = app.state::<AppState>().size.lock().unwrap().as_str().to_string();
+    // 语言由托盘菜单维护（AppState 内存事实源），前端 save_state 不覆盖
+    let lang = app.state::<AppState>().lang.lock().unwrap().clone();
     write_state(
         &app,
         &Persisted {
             items,
             size: Some(size),
             hide_entry_cards,
+            lang,
             notes,
             todos,
             countdowns,
@@ -714,6 +724,7 @@ pub fn run() {
         .manage(AppState {
             size: Mutex::new(SizeKey::Small),
             hide_entry_cards: Mutex::new(false),
+            lang: Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
             get_state,
@@ -744,6 +755,13 @@ pub fn run() {
             }
             // 恢复「隐藏入口卡片」开关（托盘菜单勾选态）
             *app.state::<AppState>().hide_entry_cards.lock().unwrap() = st.hide_entry_cards;
+            // 恢复语言偏好；未持久化过则按系统地区推断（zh-* → zh，其它 → en）。
+            // sys-locale 跨平台取首选语言，失败按英文
+            let detected = sys_locale::get_locale()
+                .map(|l| if l.to_lowercase().starts_with("zh") { "zh" } else { "en" })
+                .unwrap_or("en");
+            let lang = st.lang.filter(|l| l == "zh" || l == "en").unwrap_or_else(|| detected.to_string());
+            *app.state::<AppState>().lang.lock().unwrap() = Some(lang);
             place_window(app.handle());
             // 初始完全穿透，等待前端上报命中区
             if let Some(win) = app.get_webview_window("main") {
@@ -784,6 +802,119 @@ pub fn run() {
         .expect("error while running tauri application");
 }
 
+/// 托盘菜单文案（按语言取）。zh 覆盖中国大陆与台湾、港澳及南海诸岛
+/// （同为中文地区），其余地区默认英文
+struct TrayText {
+    note_new: &'static str,
+    todo_new: &'static str,
+    countdown_new: &'static str,
+    note_open: &'static str,
+    hide_entry: &'static str,
+    language: &'static str,
+    lang_zh: &'static str,
+    lang_en: &'static str,
+    help: &'static str,
+    size: &'static str,
+    size_small: &'static str,
+    size_medium: &'static str,
+    size_large: &'static str,
+    autostart: &'static str,
+    quit: &'static str,
+    tooltip: &'static str,
+}
+
+const TRAY_ZH: TrayText = TrayText {
+    note_new: "新增便笺",
+    todo_new: "新增待办",
+    countdown_new: "新增倒计时",
+    note_open: "打开笔记本",
+    hide_entry: "隐藏入口卡片",
+    language: "语言",
+    lang_zh: "中文",
+    lang_en: "English",
+    help: "使用说明",
+    size: "卡片大小",
+    size_small: "小（默认）",
+    size_medium: "中",
+    size_large: "大",
+    autostart: "开机启动",
+    quit: "退出",
+    tooltip: "晾衣绳：双击显示/收起，右键菜单",
+};
+
+const TRAY_EN: TrayText = TrayText {
+    note_new: "New Note",
+    todo_new: "New Todo",
+    countdown_new: "New Countdown",
+    note_open: "Open Notebook",
+    hide_entry: "Hide entry card",
+    language: "Language",
+    lang_zh: "中文",
+    lang_en: "English",
+    help: "Help",
+    size: "Card Size",
+    size_small: "Small (default)",
+    size_medium: "Medium",
+    size_large: "Large",
+    autostart: "Launch at Login",
+    quit: "Quit",
+    tooltip: "Clothesline: double-click to show/hide, right-click for menu",
+};
+
+fn tray_text(lang: &str) -> &'static TrayText {
+    if lang == "zh" {
+        &TRAY_ZH
+    } else {
+        &TRAY_EN
+    }
+}
+
+/// 需要在语言切换时更新文本的托盘菜单项 handle 集合
+struct TrayItems {
+    note_new: MenuItem<Wry>,
+    todo_new: MenuItem<Wry>,
+    countdown_new: MenuItem<Wry>,
+    note_open: MenuItem<Wry>,
+    hide_entry: CheckMenuItem<Wry>,
+    help: MenuItem<Wry>,
+    lang_menu: Submenu<Wry>,
+    lang_zh: CheckMenuItem<Wry>,
+    lang_en: CheckMenuItem<Wry>,
+    size_menu: Submenu<Wry>,
+    small: CheckMenuItem<Wry>,
+    medium: CheckMenuItem<Wry>,
+    large: CheckMenuItem<Wry>,
+    autostart: CheckMenuItem<Wry>,
+    quit: MenuItem<Wry>,
+}
+
+/// 语言切换：更新全部菜单项文本（含「语言」子菜单标题）+ 语言单选勾选
+/// + 托盘 tooltip，并通知前端同步 i18n
+fn apply_tray_lang(app: &AppHandle, items: &TrayItems, lang: &str) {
+    let txt = tray_text(lang);
+    let _ = items.note_new.set_text(txt.note_new);
+    let _ = items.todo_new.set_text(txt.todo_new);
+    let _ = items.countdown_new.set_text(txt.countdown_new);
+    let _ = items.note_open.set_text(txt.note_open);
+    let _ = items.hide_entry.set_text(txt.hide_entry);
+    let _ = items.help.set_text(txt.help);
+    let _ = items.lang_menu.set_text(txt.language);
+    let _ = items.lang_zh.set_text(txt.lang_zh);
+    let _ = items.lang_en.set_text(txt.lang_en);
+    let _ = items.size_menu.set_text(txt.size);
+    let _ = items.small.set_text(txt.size_small);
+    let _ = items.medium.set_text(txt.size_medium);
+    let _ = items.large.set_text(txt.size_large);
+    let _ = items.autostart.set_text(txt.autostart);
+    let _ = items.quit.set_text(txt.quit);
+    let _ = items.lang_zh.set_checked(lang == "zh");
+    let _ = items.lang_en.set_checked(lang == "en");
+    if let Some(tray) = app.tray_by_id("main") {
+        let _ = tray.set_tooltip(Some(txt.tooltip));
+    }
+    let _ = app.emit("lang-changed", lang);
+}
+
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let app_state = app.state::<AppState>();
     let cur_size = app_state.size.lock().unwrap();
@@ -791,38 +922,50 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         .state::<tauri_plugin_autostart::AutoLaunchManager>()
         .is_enabled()
         .unwrap_or(false);
+    let lang = app_state
+        .lang
+        .lock()
+        .unwrap()
+        .clone()
+        .unwrap_or_else(|| "en".to_string());
+    let txt = tray_text(&lang);
 
     // --- 菜单项 ---
-    let autostart = CheckMenuItem::with_id(app, "autostart", "开机启动", true, auto_on, None::<&str>)?;
-    let small = CheckMenuItem::with_id(app, "size-small", "小（默认）", true, *cur_size == SizeKey::Small, None::<&str>)?;
-    let medium = CheckMenuItem::with_id(app, "size-medium", "中", true, *cur_size == SizeKey::Medium, None::<&str>)?;
-    let large = CheckMenuItem::with_id(app, "size-large", "大", true, *cur_size == SizeKey::Large, None::<&str>)?;
-    let help = MenuItem::with_id(app, "help", "使用说明", true, None::<&str>)?;
+    let autostart = CheckMenuItem::with_id(app, "autostart", txt.autostart, true, auto_on, None::<&str>)?;
+    let small = CheckMenuItem::with_id(app, "size-small", txt.size_small, true, *cur_size == SizeKey::Small, None::<&str>)?;
+    let medium = CheckMenuItem::with_id(app, "size-medium", txt.size_medium, true, *cur_size == SizeKey::Medium, None::<&str>)?;
+    let large = CheckMenuItem::with_id(app, "size-large", txt.size_large, true, *cur_size == SizeKey::Large, None::<&str>)?;
+    let help = MenuItem::with_id(app, "help", txt.help, true, None::<&str>)?;
     // 便笺功能入口：置顶（使用说明之上），绳子没唤出时由前端一并唤出
-    let note_new = MenuItem::with_id(app, "note-new", "新增便笺", true, None::<&str>)?;
-    let note_open = MenuItem::with_id(app, "note-open", "打开笔记本", true, None::<&str>)?;
+    let note_new = MenuItem::with_id(app, "note-new", txt.note_new, true, None::<&str>)?;
+    let note_open = MenuItem::with_id(app, "note-open", txt.note_open, true, None::<&str>)?;
     // 隐藏入口卡片：勾选后收起晾衣绳上的特殊入口卡片（便笺管理入口）。
     // 勾选态取内存开关（setup 时已从持久化恢复），不读 is_checked()
     let hide_entry = CheckMenuItem::with_id(
         app,
         "hide-entry-cards",
-        "隐藏入口卡片",
+        txt.hide_entry,
         true,
         *app_state.hide_entry_cards.lock().unwrap(),
         None::<&str>,
     )?;
     // 待办入口：与便笺同款（新建待办 + 挂卡片 + 编辑窗）
-    let todo_new = MenuItem::with_id(app, "todo-new", "新增待办", true, None::<&str>)?;
+    let todo_new = MenuItem::with_id(app, "todo-new", txt.todo_new, true, None::<&str>)?;
     // 倒计时入口：与待办同款（新建倒计时 + 挂卡片 + 编辑窗）
-    let countdown_new = MenuItem::with_id(app, "countdown-new", "新增倒计时", true, None::<&str>)?;
+    let countdown_new = MenuItem::with_id(app, "countdown-new", txt.countdown_new, true, None::<&str>)?;
+    // 语言二级子菜单（使用说明上方）：中文 / English 单选
+    let lang_zh = CheckMenuItem::with_id(app, "lang-zh", txt.lang_zh, true, lang == "zh", None::<&str>)?;
+    let lang_en = CheckMenuItem::with_id(app, "lang-en", txt.lang_en, true, lang == "en", None::<&str>)?;
     let sep = tauri::menu::PredefinedMenuItem::separator(app)?;
-    let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", txt.quit, true, None::<&str>)?;
 
-    let size_menu = Submenu::with_items(app, "卡片大小", true, &[&small, &medium, &large])?;
+    let size_menu = Submenu::with_items(app, txt.size, true, &[&small, &medium, &large])?;
+    let lang_menu = Submenu::with_items(app, txt.language, true, &[&lang_zh, &lang_en])?;
     let menu = Menu::with_items(
         app,
         &[
-            &note_new, &todo_new, &countdown_new, &note_open, &hide_entry, &sep, &help, &sep,
+            &note_new, &todo_new, &countdown_new, &note_open, &hide_entry, &sep,
+            &lang_menu, &help, &sep,
             &size_menu, &autostart, &sep, &quit,
         ],
     )?;
@@ -833,6 +976,24 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let (small_h, medium_h, large_h) = (small.clone(), medium.clone(), large.clone());
     let autostart_h = autostart.clone();
     let hide_entry_h = hide_entry.clone();
+    // 语言菜单文本随语言切换重建，需持有全部可变文本菜单项 handle
+    let tray_items_lang = TrayItems {
+        note_new: note_new.clone(),
+        todo_new: todo_new.clone(),
+        countdown_new: countdown_new.clone(),
+        note_open: note_open.clone(),
+        hide_entry: hide_entry.clone(),
+        help: help.clone(),
+        lang_menu: lang_menu.clone(),
+        lang_zh: lang_zh.clone(),
+        lang_en: lang_en.clone(),
+        size_menu: size_menu.clone(),
+        small: small.clone(),
+        medium: medium.clone(),
+        large: large.clone(),
+        autostart: autostart.clone(),
+        quit: quit.clone(),
+    };
 
     // 透明背景专用托盘图标（64px 优化版，嵌入二进制）
     let tray_icon =
@@ -878,6 +1039,19 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                     // 弹出使用说明：由前端渲染与卡片同款的弹窗
                     let _ = app.emit("show-help", ());
                 }
+                "lang-zh" | "lang-en" => {
+                    // 语言切换：更新内存事实源 → 重建菜单文本 → 持久化 → 通知前端
+                    let lang = id.trim_start_matches("lang-").to_string();
+                    {
+                        let st = app.state::<AppState>();
+                        *st.lang.lock().unwrap() = Some(lang.clone());
+                        // 持久化（只带语言字段，保留其余状态）
+                        let mut p = read_state(app);
+                        p.lang = Some(lang.clone());
+                        write_state(app, &p);
+                    }
+                    apply_tray_lang(app, &tray_items_lang, &lang);
+                }
                 "quit" => {
                     if let Some(win) = app.get_webview_window("main") {
                         let _ = win.hide();
@@ -916,6 +1090,8 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             }
         })
         .build(app)?;
-    let _ = tray.set_tooltip(Some("晾衣绳：双击显示/收起，右键菜单"));
+    let _ = tray.set_tooltip(Some(tray_text(
+        &app.state::<AppState>().lang.lock().unwrap().clone().unwrap_or_else(|| "en".into()),
+    ).tooltip));
     Ok(())
 }

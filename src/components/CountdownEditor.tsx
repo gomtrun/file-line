@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import WindowDialog, { type Rect } from "./WindowDialog";
 import CountdownFields, { type CountdownDraft } from "./CountdownFields";
 
@@ -22,6 +23,7 @@ export default function CountdownEditor({
   z?: number;
   onFocus?: () => void;
 }) {
+  const { t } = useTranslation();
   const [draft, setDraft] = useState(initial);
 
   const submit = () => onSubmit(draft);
@@ -29,7 +31,7 @@ export default function CountdownEditor({
   return (
     <WindowDialog
       id="countdown-editor"
-      title="倒计时"
+      title={t("ed.countdown")}
       width={480}
       onRect={onRect}
       onClose={() => onClose(draft)}
@@ -40,8 +42,8 @@ export default function CountdownEditor({
         <button
           className="wdlg-btn wdlg-ok"
           onClick={submit}
-          aria-label="保存倒计时"
-          title="保存（Ctrl/⌘ + Enter）"
+          aria-label={t("ed.saveCountdown")}
+          title={t("ed.saveHint")}
         >
           <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden>
             <path

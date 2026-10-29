@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import WindowDialog, { type Rect } from "./WindowDialog";
 import TodoFields, { type TodoDraft } from "./TodoFields";
 
@@ -23,6 +24,7 @@ export default function TodoEditor({
   z?: number;
   onFocus?: () => void;
 }) {
+  const { t } = useTranslation();
   const [draft, setDraft] = useState(initial);
 
   const submit = () => onSubmit(draft);
@@ -30,7 +32,7 @@ export default function TodoEditor({
   return (
     <WindowDialog
       id="todo-editor"
-      title="待办"
+      title={t("ed.todo")}
       width={480}
       onRect={onRect}
       onClose={() => onClose(draft)}
@@ -41,8 +43,8 @@ export default function TodoEditor({
         <button
           className="wdlg-btn wdlg-ok"
           onClick={submit}
-          aria-label="保存待办"
-          title="保存（Ctrl/⌘ + Enter）"
+          aria-label={t("ed.saveTodo")}
+          title={t("ed.saveHint")}
         >
           <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden>
             <path

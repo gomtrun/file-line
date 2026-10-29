@@ -61,6 +61,7 @@ export const api = {
       items: SavedItem[];
       size: string | null;
       hideEntryCards?: boolean;
+      lang?: string | null;
       notes?: SavedNote[];
       todos?: SavedTodo[];
       countdowns?: SavedCountdown[];

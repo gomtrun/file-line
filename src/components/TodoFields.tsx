@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import type { Todo } from "../types";
 import DateTimeField from "./DateTimeField";
 
@@ -44,6 +45,7 @@ export default function TodoFields({
   value: TodoDraft;
   onChange: (d: TodoDraft) => void;
 }) {
+  const { t } = useTranslation();
   const set = (patch: Partial<TodoDraft>) => onChange({ ...value, ...patch });
   // 勾选提醒时给个默认分钟数（之后用户可自己改）
   const remindVal = (n: number | null, fallback: number) => n ?? fallback;
@@ -51,36 +53,36 @@ export default function TodoFields({
   return (
     <div className="todo-form">
       <div className="todo-fld">
-        <span className="todo-lbl">标题</span>
+        <span className="todo-lbl">{t("tf.title")}</span>
         <input
           className="todo-input"
           value={value.title}
-          placeholder="待办标题"
+          placeholder={t("tf.titlePh")}
           spellCheck={false}
           onChange={(e) => set({ title: e.target.value })}
           onKeyDown={(e) => e.stopPropagation()}
         />
       </div>
       <div className="todo-fld">
-        <span className="todo-lbl">内容</span>
+        <span className="todo-lbl">{t("tf.content")}</span>
         <textarea
           className="todo-input todo-ta"
           value={value.text}
-          placeholder="待办内容…"
+          placeholder={t("tf.contentPh")}
           spellCheck={false}
           onChange={(e) => set({ text: e.target.value })}
           onKeyDown={(e) => e.stopPropagation()}
         />
       </div>
       <div className="todo-fld">
-        <span className="todo-lbl">开始时间</span>
+        <span className="todo-lbl">{t("tf.startAt")}</span>
         <DateTimeField
           value={value.startAt}
           onChange={(ms) => set({ startAt: ms })}
         />
       </div>
       <div className="todo-fld">
-        <span className="todo-lbl">结束时间</span>
+        <span className="todo-lbl">{t("tf.endAt")}</span>
         <DateTimeField
           value={value.endAt}
           onChange={(ms) => set({ endAt: ms })}
@@ -94,7 +96,7 @@ export default function TodoFields({
           onChange={(e) => set({ repeat: e.target.checked })}
           onKeyDown={(e) => e.stopPropagation()}
         />
-        <label htmlFor="todo-repeat">是否重复（每天同一时间再次提醒）</label>
+        <label htmlFor="todo-repeat">{t("tf.repeat")}</label>
       </div>
       <div className="todo-fld-row">
         <div className={"todo-rem" + (value.remindStart != null ? " on" : "")}>
@@ -107,22 +109,24 @@ export default function TodoFields({
             }
             onKeyDown={(e) => e.stopPropagation()}
           />
-          <label htmlFor="todo-remind-start">开始前提醒</label>
-          <input
-            type="number"
-            className="todo-num"
-            min={1}
-            max={1440}
-            disabled={value.remindStart == null}
-            value={value.remindStart ?? ""}
-            onChange={(e) =>
-              set({
-                remindStart: Math.max(1, Math.min(1440, Number(e.target.value) || 1)),
-              })
-            }
-            onKeyDown={(e) => e.stopPropagation()}
-          />
-          <span className="todo-unit">分钟之前</span>
+          <label htmlFor="todo-remind-start">{t("tf.remindStart")}</label>
+          <span className="todo-rem-val">
+            <input
+              type="number"
+              className="todo-num"
+              min={1}
+              max={1440}
+              disabled={value.remindStart == null}
+              value={value.remindStart ?? ""}
+              onChange={(e) =>
+                set({
+                  remindStart: Math.max(1, Math.min(1440, Number(e.target.value) || 1)),
+                })
+              }
+              onKeyDown={(e) => e.stopPropagation()}
+            />
+            <span className="todo-unit">{t("tf.minutesBefore")}</span>
+          </span>
         </div>
         <div className={"todo-rem" + (value.remindEnd != null ? " on" : "")}>
           <input
@@ -134,22 +138,24 @@ export default function TodoFields({
             }
             onKeyDown={(e) => e.stopPropagation()}
           />
-          <label htmlFor="todo-remind-end">结束前提醒</label>
-          <input
-            type="number"
-            className="todo-num"
-            min={1}
-            max={1440}
-            disabled={value.remindEnd == null}
-            value={value.remindEnd ?? ""}
-            onChange={(e) =>
-              set({
-                remindEnd: Math.max(1, Math.min(1440, Number(e.target.value) || 1)),
-              })
-            }
-            onKeyDown={(e) => e.stopPropagation()}
-          />
-          <span className="todo-unit">分钟之前</span>
+          <label htmlFor="todo-remind-end">{t("tf.remindEnd")}</label>
+          <span className="todo-rem-val">
+            <input
+              type="number"
+              className="todo-num"
+              min={1}
+              max={1440}
+              disabled={value.remindEnd == null}
+              value={value.remindEnd ?? ""}
+              onChange={(e) =>
+                set({
+                  remindEnd: Math.max(1, Math.min(1440, Number(e.target.value) || 1)),
+                })
+              }
+              onKeyDown={(e) => e.stopPropagation()}
+            />
+            <span className="todo-unit">{t("tf.minutesBefore")}</span>
+          </span>
         </div>
       </div>
     </div>

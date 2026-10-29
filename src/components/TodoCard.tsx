@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import i18next from "i18next";
+import { useTranslation } from "react-i18next";
 import Clothespin from "./Clothespin";
 import { Spring } from "../spring";
 import {
@@ -32,7 +34,7 @@ function dragImage(title: string, text: string): string {
     g.fillRect(0, 0, c.width, c.height);
     g.fillStyle = "#2f4a1e";
     g.font = "bold 14px -apple-system, 'Segoe UI', sans-serif";
-    g.fillText((title || "待办").slice(0, 16), 12, 24);
+    g.fillText((title || i18next.t("common.todo")).slice(0, 16), 12, 24);
     g.font = "12px -apple-system, 'Segoe UI', sans-serif";
     const flat: string[] = [];
     for (const line of (text || "").split(/\r?\n/)) {
@@ -79,6 +81,7 @@ export default function TodoCard({
   reorder,
   onPinDown,
 }: Props) {
+  const { t } = useTranslation();
   const rotRef = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState(false);
   const lastClickT = useRef(0);
@@ -233,8 +236,8 @@ export default function TodoCard({
             onContextMenu={(e) => onContextMenu(e, item)}
           >
             <div className="todo-text">
-              <div className="todo-title">{title || "（无标题）"}</div>
-              <div className="todo-body">{text || "（无内容）"}</div>
+              <div className="todo-title">{title || t("common.noTitle")}</div>
+              <div className="todo-body">{text || t("common.noContent")}</div>
             </div>
             {/* 悬浮：打勾（完成）在取消按钮旁边，绿色 icon */}
             <button
@@ -246,8 +249,8 @@ export default function TodoCard({
                 e.stopPropagation();
                 onToggleDone(todo.id, item.id);
               }}
-              title={todo.done ? "取消完成" : "完成待办"}
-              aria-label={todo.done ? "取消完成" : "完成待办"}
+              title={todo.done ? t("menu.unmarkDone") : t("menu.markDone")}
+              aria-label={todo.done ? t("menu.unmarkDone") : t("menu.markDone")}
             >
               <svg viewBox="0 0 16 16" width="10" height="10" aria-hidden>
                 <path
@@ -269,8 +272,8 @@ export default function TodoCard({
                 e.stopPropagation();
                 onRemove(item.id);
               }}
-              title="取下卡片"
-              aria-label="取下卡片"
+              title={t("common.takeCard")}
+              aria-label={t("common.takeCard")}
             >
               <svg viewBox="0 0 10 10" width="8" height="8" aria-hidden>
                 <path

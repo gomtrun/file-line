@@ -58,6 +58,8 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { useTheme } from "./theme";
 import { setReordering } from "./reorderGuard";
+import i18next from "i18next";
+import { useTranslation } from "react-i18next";
 
 let seq = 1;
 const nextId = () => `i${seq++}`;
@@ -124,6 +126,9 @@ type HelpRect = { x: number; y: number; w: number; h: number };
 export default function App() {
   // 跟踪系统（Windows / macOS）明暗主题，写入 <html data-theme> 驱动全部暗色样式
   useTheme();
+  // useTranslation 订阅语言变化：托盘切换语言 → changeLanguage → 整体重渲，
+  // tr（含事件回调 / 菜单构建里捕获的引用）读取当前语言的翻译
+  const { t: tr } = useTranslation();
   const [items, setItems] = useState<Item[]>([]);
   const [size, setSize] = useState<SizeKey>("small");
   // 隐藏晾衣绳上的特殊入口卡片（便笺管理入口），托盘菜单勾选后生效并持久化
@@ -498,9 +503,9 @@ export default function App() {
       .then((ok) => {
         if (ok) {
           setMacDenied(false);
-          showToast("已授权，点击穿透到下方窗口已启用");
+          showToast(i18next.t("toast.macGranted"));
         } else {
-          showToast("请在系统设置中授权后重启晾衣绳生效");
+          showToast(i18next.t("toast.macDeniedTip"));
         }
       })
       .catch(() => {});
@@ -523,6 +528,10 @@ export default function App() {
         }
         // 入口卡片隐藏开关（托盘菜单「隐藏入口卡片」）
         setHideEntry(!!st.hideEntryCards);
+        // 语言：以 Rust 持久化/推断结果为准（托盘菜单与前端保持一致）
+        if (st.lang === "zh" || st.lang === "en") {
+          void i18next.changeLanguage(st.lang);
+        }
         // 便笺先于卡片载入：便笺卡片要用便笺正文渲染
         const loaded: Note[] = Array.isArray(st.notes)
           ? st.notes.map((n) => ({
@@ -653,7 +662,13 @@ export default function App() {
       const on = !!e.payload;
       setHideEntry(on);
       reveal();
-      showToast(on ? "已隐藏入口卡片" : "已恢复入口卡片");
+      // i18next.t 按当前语言取文案：闭包里捕获的 tr 固定在挂载时的语言，切换后不会变
+      showToast(on ? i18next.t("toast.entryHidden") : i18next.t("toast.entryShown"));
+    });
+    // 托盘菜单「语言 → 中文 / English」：切换前端 i18n 语言（持久化由 Rust 完成）
+    const un15 = listen<string>("lang-changed", (e) => {
+      const lang = e.payload === "zh" ? "zh" : "en";
+      void i18next.changeLanguage(lang);
     });
     // 鼠标进入 / 离开面板区域（驱动闲置隐藏）
     const un6 = listen<boolean>("panel-hover", (e) => {
@@ -774,6 +789,7 @@ export default function App() {
       un12.then((f) => f());
       un13.then((f) => f());
       un14.then((f) => f());
+      un15.then((f) => f());
       window.removeEventListener("card-drag-start", onDragStart);
       window.removeEventListener("card-drag-end", onDragEnd);
       window.removeEventListener("resize", onResize);
@@ -790,7 +806,7 @@ export default function App() {
     const item: Item = {
       id: nextId(),
       path: "",
-      name: "便笺",
+      name: tr("common.note"),
       kind: "note",
       tilt: (Math.random() * 2 - 1) * 2.5,
       index: seq,
@@ -818,7 +834,7 @@ export default function App() {
     const item: Item = {
       id: nextId(),
       path: "",
-      name: title || "待办",
+      name: title || tr("common.todo"),
       kind: "todo",
       tilt: (Math.random() * 2 - 1) * 2.5,
       index: seq,
@@ -857,7 +873,7 @@ export default function App() {
     const item: Item = {
       id: nextId(),
       path: "",
-      name: title || "倒计时",
+      name: title || tr("common.countdown"),
       kind: "countdown",
       tilt: (Math.random() * 2 - 1) * 2.5,
       index: seq,
@@ -1128,7 +1144,7 @@ export default function App() {
       if (!n) return;
       addNoteCard(noteId, n.text);
       reveal();
-      showToast("已挂到绳子上");
+      showToast(i18next.t("toast.hung"));
     },
     [addNoteCard, reveal, showToast]
   );
@@ -1174,10 +1190,10 @@ export default function App() {
       setItems((prev) =>
         prev.map((i) =>
           i.todoId === ed.todoId
-            ? { ...i, name: draft.title.trim() || "待办" }
+            ? { ...i, name: draft.title.trim() || tr("common.todo") }
             : i
-        )
-      );
+          )
+        );
     },
     [removeItems]
   );
@@ -1250,7 +1266,7 @@ export default function App() {
       if (!t || t.done) return;
       addTodoCard(todoId, t.title);
       reveal();
-      showToast("已挂到绳子上");
+      showToast(i18next.t("toast.hung"));
     },
     [addTodoCard, reveal, showToast]
   );
@@ -1280,7 +1296,7 @@ export default function App() {
     );
     setItems((prev) =>
       prev.map((i) =>
-        i.todoId === todoId ? { ...i, name: draft.title.trim() || "待办" } : i
+        i.todoId === todoId ? { ...i, name: draft.title.trim() || tr("common.todo") } : i
       )
     );
   }, []);
@@ -1314,10 +1330,10 @@ export default function App() {
       setItems((prev) =>
         prev.map((i) =>
           i.countdownId === ed.countdownId
-            ? { ...i, name: draft.title.trim() || "倒计时" }
+            ? { ...i, name: draft.title.trim() || tr("common.countdown") }
             : i
-        )
-      );
+          )
+        );
     },
     [removeItems]
   );
@@ -1378,7 +1394,7 @@ export default function App() {
       if (!c) return;
       addCountdownCard(countdownId, c.title);
       reveal();
-      showToast("已挂到绳子上");
+      showToast(i18next.t("toast.hung"));
     },
     [addCountdownCard, reveal, showToast]
   );
@@ -1413,10 +1429,10 @@ export default function App() {
       setItems((prev) =>
         prev.map((i) =>
           i.countdownId === countdownId
-            ? { ...i, name: draft.title.trim() || "倒计时" }
+            ? { ...i, name: draft.title.trim() || tr("common.countdown") }
             : i
-        )
-      );
+          )
+        );
     },
     []
   );
@@ -1465,7 +1481,7 @@ export default function App() {
         ...(isNote
           ? [
               {
-                label: "编辑便笺",
+                label: tr("menu.editNote"),
                 bold: true,
                 onClick: () => editNoteCard(item),
               },
@@ -1473,19 +1489,19 @@ export default function App() {
           : isTodo
             ? [
                 {
-                  label: "编辑待办",
+                  label: tr("menu.editTodo"),
                   bold: true,
                   onClick: () => item.todoId && editTodoCard(item.todoId),
                 },
                 {
-                  label: todo?.done ? "取消完成待办" : "完成待办",
+                  label: todo?.done ? tr("menu.unmarkDone") : tr("menu.markDone"),
                   onClick: () => item.todoId && toggleTodoDone(item.todoId),
                 },
               ]
             : isCountdown
               ? [
                   {
-                    label: "编辑倒计时",
+                    label: tr("menu.editCountdown"),
                     bold: true,
                     onClick: () =>
                       item.countdownId && editCountdownCard(item.countdownId),
@@ -1493,14 +1509,14 @@ export default function App() {
                 ]
               : [
               {
-                label: "打开（双击）",
+                label: tr("menu.open"),
                 onClick: () => api.openPath(item.path).catch(console.error),
               },
               // 仅拖拽进入的文件展示（剪贴板落地的是临时文件，定位无意义）
               ...(item.source === "drag"
                 ? [
                     {
-                      label: "打开所在文件夹",
+                      label: tr("menu.showInFolder"),
                       onClick: () =>
                         api.showInFolder(item.path).catch(console.error),
                     },
@@ -1511,7 +1527,7 @@ export default function App() {
         ...(isNote || isTodo || isCountdown
           ? [
               {
-                label: "打开笔记本",
+                label: tr("menu.openNotebook"),
                 onClick: () => {
                   bringToFront(NOTEBOOK_KEY);
                   setNotebookOpen(true);
@@ -1520,13 +1536,13 @@ export default function App() {
             ]
           : []),
         {
-          label: "取下",
+          label: tr("menu.takeDown"),
           onClick: () => removeItems([item.id]),
         },
         ...(leftIds.length > 0
           ? [
               {
-                label: "取下左侧全部",
+                label: tr("menu.takeLeftAll"),
                 onClick: () => removeItems(leftIds),
               },
             ]
@@ -1534,27 +1550,27 @@ export default function App() {
         ...(rightIds.length > 0
           ? [
               {
-                label: "取下右侧全部",
+                label: tr("menu.takeRightAll"),
                 onClick: () => removeItems(rightIds),
               },
             ]
           : []),
         { separator: true },
         {
-          label: "全部另存为",
+          label: tr("menu.saveAll"),
           disabled: items.length === 0,
           onClick: async () => {
             // 卡片里包含文件夹：递归复制可能有大数据量，先让用户确认
             if (items.some((i) => i.kind === "folder")) {
-              const ok = await confirm(
-                "卡片中包含文件夹，另存时将递归复制其全部内容，可能涉及大数据量复制。是否继续？",
-                { title: "全部另存为", kind: "warning" },
-              );
+              const ok = await confirm(tr("menu.confirmSaveAll"), {
+                title: tr("menu.saveAll"),
+                kind: "warning",
+              });
               if (!ok) return;
             }
             const folder = await openDialog({
               directory: true,
-              title: "选择保存位置",
+              title: tr("menu.chooseFolder"),
             });
             if (typeof folder !== "string" || !folder) return;
             try {
@@ -1573,15 +1589,15 @@ export default function App() {
                 noteFiles,
               );
               removeItems(items.map((i) => i.id));
-              showToast(`已另存到：${saved}`);
+              showToast(tr("menu.savedTo", { path: saved }));
             } catch (err) {
               console.error(err);
-              showToast("另存失败");
+              showToast(tr("menu.saveFailed"));
             }
           },
         },
         {
-          label: "清空卡片",
+          label: tr("menu.clearCards"),
           disabled: items.length === 0,
           danger: true,
           onClick: () => removeItems(items.map((i) => i.id)),
@@ -2299,15 +2315,12 @@ export default function App() {
       {toast && <div className="toast glass-strong">{toast}</div>}
       {macDenied && (
         <div className="perm-notice glass-strong">
-          <span className="perm-text">
-            为支持点击穿透到下方窗口（如微信），请在系统设置 → 隐私与安全性 →
-            输入监控 / 辅助功能 中授权「晾衣绳」
-          </span>
+          <span className="perm-text">{tr("perm.text")}</span>
           <button className="perm-btn" onClick={requestMacPermission}>
-            去授权
+            {tr("perm.grant")}
           </button>
           <button className="perm-btn ghost" onClick={() => setMacDenied(false)}>
-            忽略
+            {tr("perm.ignore")}
           </button>
         </div>
       )}

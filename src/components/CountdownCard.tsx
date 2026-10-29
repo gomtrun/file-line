@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import Clothespin from "./Clothespin";
 import { Spring } from "../spring";
 import {
@@ -42,6 +43,7 @@ export default function CountdownCard({
   reorder,
   onPinDown,
 }: Props) {
+  const { t } = useTranslation();
   const rotRef = useRef<HTMLDivElement>(null);
   const clickTimer = useRef<number>(0);
   const lastClickT = useRef(0);
@@ -146,8 +148,8 @@ export default function CountdownCard({
             onContextMenu={(e) => onContextMenu(e, item)}
           >
             <div className="todo-text">
-              <div className="todo-title">{countdown.title || "（无标题）"}</div>
-              <div className="todo-body">{countdown.text || "（无内容）"}</div>
+              <div className="todo-title">{countdown.title || t("common.noTitle")}</div>
+              <div className="todo-body">{countdown.text || t("common.noContent")}</div>
               <div className="countdown-bar">
                 <svg
                   viewBox="0 0 1024 1024"
@@ -179,8 +181,8 @@ export default function CountdownCard({
                 e.stopPropagation();
                 onRemove(item.id);
               }}
-              title="取下卡片"
-              aria-label="取下卡片"
+              title={t("common.takeCard")}
+              aria-label={t("common.takeCard")}
             >
               <svg viewBox="0 0 10 10" width="8" height="8" aria-hidden>
                 <path

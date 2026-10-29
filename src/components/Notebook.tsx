@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { confirm } from "@tauri-apps/plugin-dialog";
+import { useTranslation } from "react-i18next";
+import i18next from "i18next";
 import WindowDialog, { type Rect } from "./WindowDialog";
 import type { Note, Todo, Countdown, TrashEntry } from "../types";
 import TodoFields, { todoDraftOf } from "./TodoFields";
@@ -28,14 +30,16 @@ function countdownStamp(c: Countdown): string {
   const left = c.endAt - Date.now();
   const due = stamp(c.endAt);
   if (!c.endAt) return stamp(c.updatedAt);
-  return left <= 0 ? `${due} · 已截止` : `${due} · 剩 ${formatRemaining(left)}`;
+  return left <= 0
+    ? i18next.t("cd.stampOver", { due })
+    : i18next.t("cd.stampLeft", { due, left: formatRemaining(left) });
 }
 
 /** 列表预览：取首个非空行，最多 24 字 */
 function preview(text: string): string {
   const line = (text || "").split(/\r?\n/).find((l) => l.trim().length > 0);
   const s = (line ?? "").trim();
-  if (!s) return "（无内容）";
+  if (!s) return i18next.t("common.noContent");
   return s.length > 24 ? s.slice(0, 24) + "…" : s;
 }
 
@@ -206,11 +210,11 @@ function IconCountdownNew() {
 
 type TabKey = "all" | "note" | "todo" | "countdown";
 
-const TABS: { key: TabKey; label: string }[] = [
-  { key: "all", label: "全部" },
-  { key: "note", label: "便笺" },
-  { key: "todo", label: "待办" },
-  { key: "countdown", label: "限时" },
+const TABS: { key: TabKey; labelKey: string }[] = [
+  { key: "all", labelKey: "nb.tabAll" },
+  { key: "note", labelKey: "nb.tabNote" },
+  { key: "todo", labelKey: "nb.tabTodo" },
+  { key: "countdown", labelKey: "nb.tabCountdown" },
 ];
 
 /** 列表行：便笺 / 待办 / 倒计时混排 */
@@ -310,6 +314,7 @@ export default function Notebook({
   onFocus?: () => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const [tab, setTab] = useState<TabKey>("all");
   /** 视图：main = 笔记本首页，trash = 回收站（左右布局保持一致） */
   const [view, setView] = useState<"main" | "trash">("main");
@@ -509,27 +514,22 @@ export default function Notebook({
 
   /** 清空回收站：二次确认后交 App 清空 */
   const clearTrash = async () => {
-    const ok = await confirm(
-      "清空后回收站里的所有内容将彻底删除，无法找回。是否继续？",
-      {
-        title: "清空回收站",
-        kind: "warning",
-        okLabel: "清空",
-        cancelLabel: "取消",
-      }
-    );
+    const ok = await confirm(t("nb.confirmClear"), {
+      title: t("nb.clearTrashTitle"),
+      kind: "warning",
+      okLabel: t("nb.confirmClearOk"),
+      cancelLabel: t("nb.cancel"),
+    });
     if (ok) onEmptyTrash();
   };
 
   /** 还原全部：二次确认后交 App 批量还原 */
   const restoreAll = async () => {
-    const ok = await confirm(
-      "将把回收站里的所有内容还原回笔记本。是否继续？",
-      {
-        title: "还原全部",
-        kind: "info",
-        okLabel: "还原",
-        cancelLabel: "取消",
+    const ok = await confirm(t("nb.confirmRestoreAll"), {
+      title: t("nb.restoreAllTitle"),
+      kind: "info",
+      okLabel: t("nb.confirmRestoreOk"),
+      cancelLabel: t("nb.cancel"),
       }
     );
     if (ok) onRestoreAll();
@@ -538,8 +538,8 @@ export default function Notebook({
   return (
     <WindowDialog
       id="notebook-dialog"
-      title="笔记本"
-      width={660}
+      title={t("nb.title")}
+      width={760}
       onRect={onRect}
       onClose={onClose}
       closeOnOutside
@@ -554,8 +554,8 @@ export default function Notebook({
               <button
                 className="wdlg-btn"
                 onClick={() => setView("trash")}
-                title="回收站"
-                aria-label="回收站"
+                title={t("nb.trash")}
+                aria-label={t("nb.trash")}
               >
                 <IconTrash />
                 {badge && (
@@ -571,28 +571,28 @@ export default function Notebook({
               <button
                 className="wdlg-btn wdlg-wide"
                 onClick={() => setSelected({ kind: "note", id: onCreate() })}
-                title="新增便笺"
+                title={t("nb.newNote")}
               >
                 <IconNew />
-                新增便笺
+                {t("nb.newNote")}
               </button>
               {/* 待办按钮：同款样式（颜色与「新增便笺」一致，不做绿色语义） */}
               <button
                 className="wdlg-btn wdlg-wide"
                 onClick={() => setSelected({ kind: "todo", id: onCreateTodo() })}
-                title="新增待办"
+                title={t("nb.newTodo")}
               >
                 <IconTodoNew />
-                新增待办
+                {t("nb.newTodo")}
               </button>
               {/* 倒计时按钮：同款样式（表盘 icon） */}
               <button
                 className="wdlg-btn wdlg-wide"
                 onClick={() => setSelected({ kind: "countdown", id: onCreateCountdown() })}
-                title="新增倒计时"
+                title={t("nb.newCountdown")}
               >
                 <IconCountdownNew />
-                新增倒计时
+                {t("nb.newCountdown")}
               </button>
             </>
           )}
@@ -611,34 +611,34 @@ export default function Notebook({
                 <button
                   className="nb-trash-act"
                   onClick={() => setView("main")}
-                  title="返回"
+                  title={t("nb.back")}
                 >
                   <IconBack />
-                  返回
+                  {t("nb.back")}
                 </button>
                 <div className="nb-trash-group">
                   <button
                     className="nb-trash-act"
                     onClick={restoreAll}
                     disabled={trash.length === 0}
-                    title="还原全部内容"
+                    title={t("nb.restoreAllTitle")}
                   >
                     <IconRestore />
-                    恢复
+                    {t("nb.restore")}
                   </button>
                   <button
                     className="nb-trash-act danger"
                     onClick={clearTrash}
                     disabled={trash.length === 0}
-                    title="清空回收站"
+                    title={t("nb.clearTrashTitle")}
                   >
                     <IconEmptyTrash />
-                    清空
+                    {t("nb.empty")}
                   </button>
                 </div>
               </div>
               {trash.length === 0 && (
-                <div className="nb-empty">回收站是空的</div>
+                <div className="nb-empty">{t("nb.trashEmpty")}</div>
               )}
               {trashRows.map((r) => {
                 const isNote = r.kind === "note";
@@ -669,23 +669,23 @@ export default function Notebook({
                             (isNote ? "" : isTodo ? " todo" : " countdown")
                           }
                         >
-                          {isNote ? "便笺" : isTodo ? "待办" : "限时"}
+                          {isNote ? t("nb.kindNote") : isTodo ? t("nb.kindTodo") : t("nb.kindCountdown")}
                         </span>
                         {isNote
                           ? preview(r.note.text)
                           : isTodo
-                            ? r.todo.title || "（无标题）"
-                            : r.countdown.title || "（无标题）"}
+                            ? r.todo.title || t("common.noTitle")
+                            : r.countdown.title || t("common.noTitle")}
                       </div>
                       <div className="nb-row-time">
-                        删除于 {stamp(trashDeletedAt(id))}
+                        {t("nb.deletedAt", { time: stamp(trashDeletedAt(id)) })}
                       </div>
                     </div>
                     <div className="nb-row-ops">
                       <button
                         className="nb-op icon"
-                        title="恢复"
-                        aria-label="恢复"
+                        title={t("nb.restore")}
+                        aria-label={t("nb.restore")}
                         onClick={(e) => {
                           e.stopPropagation();
                           onRestore(id);
@@ -695,8 +695,8 @@ export default function Notebook({
                       </button>
                       <button
                         className="nb-op icon danger"
-                        title="彻底删除"
-                        aria-label="彻底删除"
+                        title={t("nb.deleteForever")}
+                        aria-label={t("nb.deleteForever")}
                         onClick={(e) => {
                           e.stopPropagation();
                           onRemoveTrash(id);
@@ -712,23 +712,23 @@ export default function Notebook({
           ) : (
             <>
               <div className="nb-tabs">
-                {TABS.map((t) => (
+                {TABS.map((tb) => (
                   <button
-                    key={t.key}
-                    className={"nb-tab" + (t.key === tab ? " on" : "")}
-                    onClick={() => setTab(t.key)}
+                    key={tb.key}
+                    className={"nb-tab" + (tb.key === tab ? " on" : "")}
+                    onClick={() => setTab(tb.key)}
                   >
-                    {t.label}
+                    {t(tb.labelKey)}
                   </button>
                 ))}
               </div>
               {rows.length === 0 && (
                 <div className="nb-empty">
                   {tab === "todo"
-                    ? "还没有待办"
+                    ? t("nb.emptyTodo")
                     : tab === "countdown"
-                      ? "还没有倒计时"
-                      : "还没有便笺"}
+                      ? t("nb.emptyCountdown")
+                      : t("nb.emptyNote")}
                 </div>
               )}
               {rows.map((r, i) => {
@@ -766,7 +766,7 @@ export default function Notebook({
                 {canDrag && (
                   <span
                     className="nb-grip"
-                    title="拖动调整顺序"
+                    title={t("nb.dragToReorder")}
                     onPointerDown={(e) => onHandleDown(e, id)}
                     onPointerMove={onHandleMove}
                     onPointerUp={onHandleUp}
@@ -779,8 +779,8 @@ export default function Notebook({
                 {!isNote && isTodo && (
                   <button
                     className={"nb-check" + (done ? " on" : "")}
-                    title={done ? "取消完成" : "完成待办"}
-                    aria-label={done ? "取消完成" : "完成待办"}
+                    title={done ? t("nb.undone") : t("nb.done")}
+                    aria-label={done ? t("nb.undone") : t("nb.done")}
                     onClick={(e) => {
                       e.stopPropagation();
                       onToggleDone(id);
@@ -798,15 +798,15 @@ export default function Notebook({
                           (isNote ? "" : isTodo ? " todo" : " countdown")
                         }
                       >
-                        {isNote ? "便笺" : isTodo ? "待办" : "限时"}
+                        {isNote ? t("nb.kindNote") : isTodo ? t("nb.kindTodo") : t("nb.kindCountdown")}
                       </span>
                     )}
-                    {pinned && <span className="nb-pin-mark">置顶</span>}
+                    {pinned && <span className="nb-pin-mark">{t("nb.pin")}</span>}
                     {isNote
                       ? preview(r.note.text)
                       : isTodo
-                        ? r.todo.title || "（无标题）"
-                        : r.countdown.title || "（无标题）"}
+                        ? r.todo.title || t("common.noTitle")
+                        : r.countdown.title || t("common.noTitle")}
                   </div>
                   <div className="nb-row-time">
                     {isNote
@@ -820,8 +820,8 @@ export default function Notebook({
                   {!done && (
                     <button
                       className={"nb-op icon" + (pinned ? " active" : "")}
-                      title={pinned ? "取消置顶" : "置顶"}
-                      aria-label={pinned ? "取消置顶" : "置顶"}
+                      title={pinned ? t("nb.unpin") : t("nb.pin")}
+                      aria-label={pinned ? t("nb.unpin") : t("nb.pin")}
                       onClick={(e) => {
                         e.stopPropagation();
                         if (isNote) onTogglePin(id);
@@ -835,8 +835,8 @@ export default function Notebook({
                   {!done && (
                     <button
                       className="nb-op icon"
-                      title="挂起"
-                      aria-label="挂起"
+                      title={t("nb.hang")}
+                      aria-label={t("nb.hang")}
                       onClick={(e) => {
                         e.stopPropagation();
                         if (isNote) onHang(id);
@@ -849,8 +849,8 @@ export default function Notebook({
                   )}
                   <button
                     className="nb-op icon danger"
-                    title="删除"
-                    aria-label="删除"
+                    title={t("nb.delete")}
+                    aria-label={t("nb.delete")}
                     onClick={(e) => {
                       e.stopPropagation();
                       bumpBadge();
@@ -875,37 +875,37 @@ export default function Notebook({
               <div className="nb-readonly">
                 <div className="nb-ro-title">
                   {trashCurrent.kind === "note"
-                    ? "便笺"
+                    ? t("nb.kindNote")
                     : trashCurrent.kind === "todo"
-                      ? trashCurrent.todo.title || "（无标题）"
-                      : trashCurrent.countdown.title || "（无标题）"}
+                      ? trashCurrent.todo.title || t("common.noTitle")
+                      : trashCurrent.countdown.title || t("common.noTitle")}
                 </div>
                 <div className="nb-ro-meta">
-                  删除于 {stamp(trashDeletedAt(
+                  {t("nb.deletedAt", { time: stamp(trashDeletedAt(
                     trashCurrent.kind === "note"
                       ? trashCurrent.note.id
                       : trashCurrent.kind === "todo"
                         ? trashCurrent.todo.id
                         : trashCurrent.countdown.id
-                  ))}
+                  )) })}
                   {trashCurrent.kind === "todo" && trashCurrent.todo.done
-                    ? " · 已完成"
+                    ? ` · ${t("nb.completed")}`
                     : ""}
                 </div>
                 <div className="nb-ro-body">
                   {trashCurrent.kind === "note"
-                    ? trashCurrent.note.text || "（无内容）"
+                    ? trashCurrent.note.text || t("common.noContent")
                     : trashCurrent.kind === "todo"
-                      ? trashCurrent.todo.text || "（无内容）"
-                      : trashCurrent.countdown.text || "（无内容）"}
+                      ? trashCurrent.todo.text || t("common.noContent")
+                      : trashCurrent.countdown.text || t("common.noContent")}
                 </div>
               </div>
             ) : (
               <div className="nb-placeholder">
                 <div className="nb-ph-text">
                   {trash.length === 0
-                    ? "回收站是空的"
-                    : "请选择左侧内容查看"}
+                    ? t("nb.trashEmpty")
+                    : t("nb.selectTrash")}
                 </div>
               </div>
             )
@@ -928,7 +928,7 @@ export default function Notebook({
               <textarea
                 className="nb-text nb-edit"
                 value={value}
-                placeholder="写点什么…"
+                placeholder={t("nb.ph")}
                 spellCheck={false}
                 onChange={(e) => {
                   setDraft(e.target.value);
@@ -942,10 +942,10 @@ export default function Notebook({
             <div className="nb-placeholder">
               <div className="nb-ph-text">
                 {tab === "todo"
-                  ? "请选择待办，若无待办点击顶部新增按钮创建"
+                  ? t("nb.selectTodo")
                   : tab === "countdown"
-                    ? "请选择倒计时，若无内容点击顶部新增按钮创建"
-                    : "请选择便笺或待办，若无内容点击顶部新增按钮创建"}
+                    ? t("nb.selectCountdown")
+                    : t("nb.selectNote")}
               </div>
             </div>
           )}

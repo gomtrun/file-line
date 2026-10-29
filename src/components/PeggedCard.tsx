@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import i18next from "i18next";
 import Clothespin from "./Clothespin";
 import CardContent from "./CardContent";
 import { Spring } from "../spring";
@@ -198,7 +199,7 @@ export default function PeggedCard({ item, width, size, x, onContextMenu, onRemo
             onContextMenu={(e) => onContextMenu(e, item)}
           >
             <CardContent item={item} />
-            {copied && <div className="copied-tip">已复制</div>}
+            {copied && <div className="copied-tip">{i18next.t("common.copied")}</div>}
             <button
               className="card-x"
               onPointerDown={(e) => e.stopPropagation()}

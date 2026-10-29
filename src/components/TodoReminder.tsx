@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { api } from "../api";
 import type { Todo } from "../types";
 import type { Rect } from "./WindowDialog";
@@ -36,6 +37,7 @@ export default function TodoReminder({
   onClose: () => void;
   onRect: (r: Rect | null) => void;
 }) {
+  const { t } = useTranslation();
   // 初始：屏幕顶部居中（App 已全屏化窗口，逻辑坐标=屏幕坐标）
   const [pos, setPos] = useState(() => ({
     x: Math.max(8, Math.round((window.innerWidth - Math.min(CARD_W, window.innerWidth - 32)) / 2)),
@@ -127,18 +129,18 @@ export default function TodoReminder({
           onPointerUp={onHeadUp}
           onPointerCancel={onHeadUp}
         >
-          <div className="reminder-title">{todo.title || "待办提醒"}
+          <div className="reminder-title">{todo.title || t("rm.title")}
             <div className="reminder-meta">
-            {kind === "start" ? "即将开始" : "即将结束"}
-            {todo.repeat ? " · 每天重复" : ""}
+            {kind === "start" ? t("rm.starting") : t("rm.ending")}
+            {todo.repeat ? ` · ${t("rm.daily")}` : ""}
           </div></div>
           <button
             className="reminder-btn ghost"
             onClick={onClose}
-            aria-label="关闭提醒"
-            title="关闭"
+            aria-label={t("rm.closeAria")}
+            title={t("common.close")}
           >
-            关闭 &nbsp;
+            {t("common.close")} &nbsp;
             <svg viewBox="0 0 10 10" width="9" height="9" aria-hidden>
               <path
                 d="M1 1 L9 9 M9 1 L1 9"
@@ -152,10 +154,10 @@ export default function TodoReminder({
         </div>
         <div className="reminder-body">
 
-          <div className="reminder-text">{todo.text || "（无内容）"}</div>
+          <div className="reminder-text">{todo.text || t("common.noContent")}</div>
         </div>
         <div className="reminder-foot">
-          <span className="reminder-lbl">稍后</span>
+          <span className="reminder-lbl">{t("rm.later")}</span>
           <input
             className="reminder-num"
             type="number"
@@ -167,11 +169,11 @@ export default function TodoReminder({
               onSnoozeMin(Math.max(1, Math.min(maxSnooze, n)));
             }}
             onKeyDown={(e) => e.stopPropagation()}
-            title={`最多 ${maxSnooze} 分钟（不超过结束时间）`}
+            title={t("rm.max", { n: maxSnooze })}
           />
-          <span className="reminder-lbl">分钟</span>
+          <span className="reminder-lbl">{t("rm.minutes")}</span>
           <button className="reminder-btn" onClick={onSnooze}>
-            再次提醒
+            {t("rm.remind")}
           </button>
         </div>
       </div>

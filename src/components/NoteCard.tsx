@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import i18next from "i18next";
+import { useTranslation } from "react-i18next";
 import Clothespin from "./Clothespin";
 import { Spring } from "../spring";
 import {
@@ -32,7 +34,7 @@ function dragImage(text: string): string {
     g.fillRect(0, 0, c.width, c.height);
     g.fillStyle = "#4a3f12";
     g.font = "14px -apple-system, 'Segoe UI', sans-serif";
-    const src = (text || "（空便笺）").split(/\r?\n/);
+    const src = (text || i18next.t("common.emptyNote")).split(/\r?\n/);
     const flat: string[] = [];
     for (const line of src) {
       for (let i = 0; i < line.length; i += 14) flat.push(line.slice(i, i + 14));
@@ -83,6 +85,7 @@ export default function NoteCard({
   reorder,
   onPinDown,
 }: Props) {
+  const { t } = useTranslation();
   const rotRef = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState(false);
   const lastClickT = useRef(0);
@@ -239,7 +242,7 @@ export default function NoteCard({
             onContextMenu={(e) => onContextMenu(e, item)}
           >
             <div className={"note-text" + (text ? "" : " empty")}>
-              {text || "（空便笺）"}
+              {text || t("common.emptyNote")}
             </div>
             <button
               className="card-x"

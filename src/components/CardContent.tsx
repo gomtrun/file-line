@@ -1,15 +1,17 @@
+import i18next from "i18next";
 import type { Item } from "../types";
 
 // 卡片内容：图片 / 文件夹 / 文件。PeggedCard 与折叠堆叠（OverflowFan）共用，
 // 保证两种场景下的卡片视觉完全一致。
 export default function CardContent({ item }: { item: Item }) {
+  const t = i18next.t;
   // 便笺管理入口卡片（折叠堆叠里的预览）：左右两张小图
   if (item.kind === "entry") {
     return (
       <div className="card-tile entry">
         <div className="entry-mini">
-          <img src="/note.png" alt="新增便笺" draggable={false} />
-          <img src="/notebook.png" alt="打开笔记本" draggable={false} />
+          <img src="/note.png" alt={t("entry.note")} draggable={false} />
+          <img src="/notebook.png" alt={t("entry.notebook")} draggable={false} />
         </div>
       </div>
     );
@@ -19,7 +21,7 @@ export default function CardContent({ item }: { item: Item }) {
     return (
       <div className="card-tile note">
         <div className={"note-mini" + (item.text ? "" : " empty")}>
-          {item.text || "（空便笺）"}
+          {item.text || t("common.emptyNote")}
         </div>
       </div>
     );
@@ -28,7 +30,7 @@ export default function CardContent({ item }: { item: Item }) {
   if (item.kind === "todo") {
     return (
       <div className="card-tile note todo">
-        <div className="note-mini">{item.name || "（无标题）"}</div>
+        <div className="note-mini">{item.name || t("common.noTitle")}</div>
       </div>
     );
   }
@@ -36,7 +38,7 @@ export default function CardContent({ item }: { item: Item }) {
   if (item.kind === "countdown") {
     return (
       <div className="card-tile note todo countdown">
-        <div className="note-mini">{item.name || "（无标题）"}</div>
+        <div className="note-mini">{item.name || t("common.noTitle")}</div>
       </div>
     );
   }

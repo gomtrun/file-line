@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useTranslation } from "react-i18next";
+import i18next from "i18next";
 
 const p2 = (n: number) => String(n).padStart(2, "0");
 
@@ -16,11 +18,15 @@ function fmt(ms: number): string {
   )}:${p2(d.getMinutes())}`;
 }
 
-/** 弹窗标题展示串（2026年10月20日 09:30） */
+/** 弹窗标题展示串（中文：2026年10月20日 09:30；英文：2026-10-20 09:30） */
 function fmtCn(d: Date): string {
-  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${p2(
-    d.getHours()
-  )}:${p2(d.getMinutes())}`;
+  const time = `${p2(d.getHours())}:${p2(d.getMinutes())}`;
+  return i18next.t("dt.cnFmt", {
+    y: d.getFullYear(),
+    m: d.getMonth() + 1,
+    d: d.getDate(),
+    time,
+  });
 }
 
 /** 某年某月的天数（month 为 1~12） */
@@ -98,6 +104,7 @@ export default function DateTimeField({
   value: number;
   onChange: (ms: number) => void;
 }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -223,7 +230,7 @@ export default function DateTimeField({
         onClick={() => (open ? setOpen(false) : openPop())}
         onKeyDown={stopKey}
       >
-        <span className="dt-trigger-text">{value ? fmt(value) : "未设置"}</span>
+        <span className="dt-trigger-text">{value ? fmt(value) : t("dt.unset")}</span>
         <svg className="dt-chev" viewBox="0 0 10 6" width="9" height="6" aria-hidden>
           <path
             d="M1 1l4 4 4-4"
@@ -240,7 +247,7 @@ export default function DateTimeField({
           ref={popRef}
           className="dt-pop"
           role="dialog"
-          aria-label="选择日期和时间"
+          aria-label={t("dt.aria")}
           style={{
             left: pos?.left ?? 0,
             top: pos?.top ?? 0,
@@ -256,12 +263,12 @@ export default function DateTimeField({
         >
           <div className="dt-pop-title">{fmtCn(d)}</div>
           <div className="dt-cols">
-            <PickCol label="年" items={years} selected={d.getFullYear()} onPick={onYear} />
-            <PickCol label="月" items={MONTHS} selected={d.getMonth() + 1} onPick={onMonth} />
-            <PickCol label="日" items={days} selected={d.getDate()} onPick={onDay} />
+            <PickCol label={t("dt.y")} items={years} selected={d.getFullYear()} onPick={onYear} />
+            <PickCol label={t("dt.m")} items={MONTHS} selected={d.getMonth() + 1} onPick={onMonth} />
+            <PickCol label={t("dt.d")} items={days} selected={d.getDate()} onPick={onDay} />
             <span className="dt-cols-sep" />
-            <PickCol label="时" items={HOURS} selected={d.getHours()} onPick={onHour} />
-            <PickCol label="分" items={MINUTES} selected={d.getMinutes()} onPick={onMinute} />
+            <PickCol label={t("dt.h")} items={HOURS} selected={d.getHours()} onPick={onHour} />
+            <PickCol label={t("dt.min")} items={MINUTES} selected={d.getMinutes()} onPick={onMinute} />
           </div>
           <button
             type="button"
@@ -271,7 +278,7 @@ export default function DateTimeField({
               setOpen(false);
             }}
           >
-            清除时间
+            {t("dt.clear")}
           </button>
         </div>,
         document.body

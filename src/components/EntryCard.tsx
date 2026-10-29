@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import Clothespin from "./Clothespin";
 import { Spring } from "../spring";
 import {
@@ -41,6 +42,7 @@ export default function EntryCard({
   onNotebook,
   onCountdown,
 }: Props) {
+  const { t } = useTranslation();
   const rotRef = useRef<HTMLDivElement>(null);
   const springRef = useRef<Spring | null>(null);
 
@@ -105,31 +107,31 @@ export default function EntryCard({
             <div className="entry-imgs">
               <div
                 className="entry-img-btn"
-                title="新增便笺"
+                title={t("entry.note")}
                 onClick={onNote}
               >
-                <img src="/note.png" alt="新增便笺" draggable={false} />
+                <img src="/note.png" alt={t("entry.note")} draggable={false} />
               </div>
               <div
                 className="entry-img-btn"
-                title="新增待办"
+                title={t("entry.todo")}
                 onClick={onTodo}
               >
-                <img src="/todo.png" alt="新增待办" draggable={false} />
+                <img src="/todo.png" alt={t("entry.todo")} draggable={false} />
               </div>
               <div
                 className="entry-img-btn"
-                title="新增倒计时"
+                title={t("entry.countdown")}
                 onClick={onCountdown}
               >
-                <img src="/countdown.png" alt="新增倒计时" draggable={false} />
+                <img src="/countdown.png" alt={t("entry.countdown")} draggable={false} />
               </div>
               <div
                 className="entry-img-btn"
-                title="打开笔记本"
+                title={t("entry.notebook")}
                 onClick={onNotebook}
               >
-                <img src="/notebook.png" alt="打开笔记本" draggable={false} />
+                <img src="/notebook.png" alt={t("entry.notebook")} draggable={false} />
               </div>
             </div>
           </div>

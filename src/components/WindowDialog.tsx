@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 export interface Rect {
   x: number;
@@ -46,6 +47,7 @@ export default function WindowDialog({
   closeOnOutside,
   bodyClassName,
 }: Props) {
+  const { t } = useTranslation();
   const [pos, setPos] = useState(() => ({
     x: Math.max(8, Math.round((window.innerWidth - width) / 2)),
     y: 80,
@@ -168,7 +170,7 @@ export default function WindowDialog({
             <div className="wdlg-title">{title}</div>
             <div className="wdlg-actions">
               {headRight}
-              <button className="wdlg-btn wdlg-close" onClick={onClose} aria-label="关闭">
+              <button className="wdlg-btn wdlg-close" onClick={onClose} aria-label={t("common.close")}>
                 <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden>
                   <path
                     d="M1 1 L9 9 M9 1 L1 9"

@@ -1,83 +1,11 @@
 import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { HELP_COL1, HELP_COL2, HELP_COL3, type HelpSection } from "../i18n/helpStructure";
 
 interface Section {
   title: string;
   rows: string[][];
 }
-
-// 三栏内容（行数相近，避免出现滚动条）
-const COL1: Section[] = [
-  {
-    title: "唤出 / 收起",
-    rows: [
-      ["双击托盘图标", "显示或收起晾衣绳"],
-      ["鼠标贴到屏幕顶部", "稍作停留即唤出"],
-      ["截图或复制文件", "绳子自动出现，文件挂上新卡片"],
-      ["空闲约 2 秒", "自动滑回收起，内容不会丢失"],
-    ],
-  },
-  {
-    title: "挂上卡片",
-    rows: [
-      ["拖文件 / 文件夹到屏幕顶部", "松手即挂上绳子"],
-      ["复制到剪贴板的图片和文件", "自动晾成新卡片"],
-    ],
-  },
-  {
-    title: "回看历史",
-    rows: [
-      ["在绳子上滚动滚轮", "左右滑动回看更早的卡片"],
-      ["点击两端的折叠堆叠", "展开列表，直接跳到某张卡片"],
-    ],
-  },
-];
-
-const COL2: Section[] = [
-  {
-    title: "卡片操作",
-    rows: [
-      ["单击卡片", "复制该文件到剪贴板"],
-      ["双击卡片", "用默认程序打开"],
-      ["拖动卡片上的衣夹", "沿绳子左右移动，调整卡片顺序"],
-      ["按住卡片向外拖", "作为文件拖进聊天窗口、编辑器"],
-      ["点击最右入口卡片", "左图新建便笺，中图新建待办，下行新建倒计时，右图打开笔记本"],
-      ["右键卡片", "打开、定位、取下、全部另存为等"],
-      ["悬停卡片右上角 ×", "取下这张卡片"],
-    ],
-  },
-  {
-    title: "倒计时卡片",
-    rows: [
-      ["双击倒计时卡片", "打开编辑弹窗（名称 / 内容 / 截止日期）"],
-      ["底部倒数条", "天/时/分/秒渐近展示，不足天不展示天；截止后显示「已截止」"],
-      ["笔记本 → 限时 Tab", "查看全部倒计时，全部 Tab 里穿插展示，可置顶 / 挂起 / 删除"],
-    ],
-  },
-];
-
-const COL3: Section[] = [
-  {
-    title: "托盘菜单（右键托盘图标）",
-    rows: [
-      ["新增便笺", "新建便笺并挂到绳子上，直接开写"],
-      ["新增待办", "新建待办并挂到绳子上，设置时间与提醒"],
-      ["新增倒计时", "新建倒计时并挂到绳子上，实时倒数至截止"],
-      ["打开笔记本", "管理全部便笺与待办（置顶 / 挂起 / 删除）"],
-      ["开机启动", "随系统自动运行"],
-      ["卡片大小", "切换 小 / 中 / 大 三档显示"],
-    ],
-  },
-  {
-    title: "待办卡片",
-    rows: [
-      ["单击待办卡片", "打开详情弹窗（只展示标题和内容）"],
-      ["双击待办卡片", "打开编辑弹窗（可修改全部内容）"],
-      ["悬停右上角绿色 ✓", "标记完成，并把卡片从绳上取下"],
-      ["到点自动提醒", "顶部弹出消息（标题 + 内容），可稍后 N 分钟再提醒或关闭"],
-      ["笔记本 → 待办 Tab", "查看全部待办，完成的排在最后；勾选框可完成 / 取消"],
-    ],
-  },
-];
 
 const CARD_W = 820;
 
@@ -109,6 +37,17 @@ export default function HelpDialog({
   onDragEnd: () => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
+
+  // 三栏内容（行数相近，避免出现滚动条）——文案经 i18n 渲染
+  const toSec = (s: HelpSection): Section => ({
+    title: t(s.titleKey),
+    rows: s.rows.map(([k, v]) => [t(k), t(v)] as [string, string]),
+  });
+  const COL1 = HELP_COL1.map(toSec);
+  const COL2 = HELP_COL2.map(toSec);
+  const COL3 = HELP_COL3.map(toSec);
+
   // 弹窗位置：屏幕居中（挂载时窗口可能尚未完成全屏化，先按屏幕尺寸估算，
   // resize 后精算），拖动标题栏移动（clamp 在全屏窗口内）
   const [pos, setPos] = useState(() => ({
@@ -228,7 +167,7 @@ export default function HelpDialog({
         id="help-card"
         style={{ left: pos.x, top: pos.y }}
       >
-        <button className="card-x help-x" onClick={onClose} aria-label="关闭">
+        <button className="card-x help-x" onClick={onClose} aria-label={t("common.close")}>
           <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden>
             <path
               d="M1 1 L9 9 M9 1 L1 9"
@@ -247,10 +186,8 @@ export default function HelpDialog({
             onPointerUp={onHeadUp}
             onPointerCancel={onHeadUp}
           >
-            <div className="help-title">使用说明</div>
-            <div className="help-sub">
-              晾衣绳 · 把复制和拖入的文件晾在屏幕顶端，随取随用
-            </div>
+            <div className="help-title">{t("help.title")}</div>
+            <div className="help-sub">{t("help.sub")}</div>
           </div>
           <div className="help-body">
             <div className="help-cols">

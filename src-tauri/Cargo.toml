@@ -21,6 +21,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 image = "0.25"
 chrono = "0.4"
+# 托盘语言菜单的初始默认语言：按系统地区推断（zh-* → zh，其它 → en）
+sys-locale = "0.3"
 
 [target."cfg(windows)".dependencies]
 # filedrop / textdrag 里的 #[implement(...)] 宏展开引用 windows_core 路径，

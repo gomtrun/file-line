@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import WindowDialog, { type Rect } from "./WindowDialog";
 
 /**
@@ -22,6 +23,7 @@ export default function NoteEditor({
   z?: number;
   onFocus?: () => void;
 }) {
+  const { t } = useTranslation();
   const [text, setText] = useState(initial);
   const areaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -41,7 +43,7 @@ export default function NoteEditor({
   return (
     <WindowDialog
       id="note-editor"
-      title="便笺"
+      title={t("ed.note")}
       width={520}
       onRect={onRect}
       onClose={() => onClose(text)}
@@ -52,8 +54,8 @@ export default function NoteEditor({
         <button
           className="wdlg-btn wdlg-ok"
           onClick={submit}
-          aria-label="保存便笺"
-          title="保存（Ctrl/⌘ + Enter）"
+          aria-label={t("ed.saveNote")}
+          title={t("ed.saveHint")}
         >
           <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden>
             <path
@@ -72,7 +74,7 @@ export default function NoteEditor({
         ref={areaRef}
         className="note-input"
         value={text}
-        placeholder="写点什么…"
+        placeholder={t("ed.ph")}
         spellCheck={false}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {

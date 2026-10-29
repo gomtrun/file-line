@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { useTranslation } from "react-i18next";
 import type { Item } from "../types";
 import {
   cardWidth,
@@ -25,6 +26,7 @@ export default function OverflowFan({
   /** 贴近可见窗口的一端：左侧折叠区取尾部，右侧折叠区取头部 */
   anchor?: "head" | "tail";
 }) {
+  const { t } = useTranslation();
   const hasItems = items.length > 0;
 
   if (!hasItems) return null;
@@ -48,7 +50,7 @@ export default function OverflowFan({
 
   return (
     <div className="fan-zone" style={style}>
-      <div className="fan-stack" aria-label={`${items.length} 张已折叠`}>
+      <div className="fan-stack" aria-label={t("fan.count", { n: items.length })}>
         {stack.map((it, i) => {
           const ang = angles[(stack.length - 1 - i) % angles.length];
           // 便笺预览：纸面高度固定为绳上便笺卡的高度（--fan-h 传给 CSS），

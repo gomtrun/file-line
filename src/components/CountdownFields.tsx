@@ -1,3 +1,5 @@
+import { useTranslation } from "react-i18next";
+import i18next from "i18next";
 import type { Countdown } from "../types";
 import DateTimeField from "./DateTimeField";
 
@@ -26,16 +28,17 @@ export const countdownDraftOf = (c: Countdown): CountdownDraft => ({
  * <1 小时 → 「X分XX秒」（只有此时秒才会跳动）；已截止 → 「已截止」。
  */
 export function formatRemaining(ms: number): string {
-  if (ms <= 0) return "已截止";
+  const t = i18next.t;
+  if (ms <= 0) return t("cd.expired");
   const totalSec = Math.floor(ms / 1000);
   const d = Math.floor(totalSec / 86400);
   const h = Math.floor((totalSec % 86400) / 3600);
   const m = Math.floor((totalSec % 3600) / 60);
   const s = totalSec % 60;
   const p = (n: number) => String(n).padStart(2, "0");
-  if (d > 0) return `${d}天${p(h)}小时`;
-  if (h > 0) return `${h}小时${p(m)}分`;
-  return `${m}分${p(s)}秒`;
+  if (d > 0) return t("cd.dh", { d, h: p(h) });
+  if (h > 0) return t("cd.hm", { h, m: p(m) });
+  return t("cd.ms", { m, s: p(s) });
 }
 
 /**
@@ -49,34 +52,35 @@ export default function CountdownFields({
   value: CountdownDraft;
   onChange: (d: CountdownDraft) => void;
 }) {
+  const { t } = useTranslation();
   const set = (patch: Partial<CountdownDraft>) => onChange({ ...value, ...patch });
 
   return (
     <div className="todo-form">
       <div className="todo-fld">
-        <span className="todo-lbl">名称</span>
+        <span className="todo-lbl">{t("cf.name")}</span>
         <input
           className="todo-input"
           value={value.title}
-          placeholder="倒计时名称"
+          placeholder={t("cf.namePh")}
           spellCheck={false}
           onChange={(e) => set({ title: e.target.value })}
           onKeyDown={(e) => e.stopPropagation()}
         />
       </div>
       <div className="todo-fld">
-        <span className="todo-lbl">内容</span>
+        <span className="todo-lbl">{t("cf.content")}</span>
         <textarea
           className="todo-input todo-ta"
           value={value.text}
-          placeholder="倒计时内容…"
+          placeholder={t("cf.contentPh")}
           spellCheck={false}
           onChange={(e) => set({ text: e.target.value })}
           onKeyDown={(e) => e.stopPropagation()}
         />
       </div>
       <div className="todo-fld">
-        <span className="todo-lbl">截止日期</span>
+        <span className="todo-lbl">{t("cf.endAt")}</span>
         <DateTimeField
           value={value.endAt}
           onChange={(ms) => set({ endAt: ms })}
