@@ -248,7 +248,7 @@ fn start_windows(app: AppHandle) {
                     }
                 }
 
-                let (in_win, hover_zone, edge_zone, drag_entered) = {
+                let (in_win, hover_zone, edge_zone, drag_entered, hit) = {
                     let guard = REGIONS.lock().unwrap();
                     guard
                         .as_ref()
@@ -271,20 +271,37 @@ fn start_windows(app: AppHandle) {
                                     sy / r.scale > 50.0 && moved >= DRAG_MOVE_PX
                                 })
                                 .unwrap_or(false);
-                            (in_win, hover_zone, edge_zone, drag_entered)
+                            let hit = r.rects.iter().any(|rc| in_rect(lx, ly, rc));
+                            (in_win, hover_zone, edge_zone, drag_entered, hit)
                         })
-                        .unwrap_or((false, false, false, false))
+                        .unwrap_or((false, false, false, false, false))
                 };
 
                 // 顶部拖拽状态机：拖拽文件从条带外拖入顶部触发区立即唤出；
                 // 已唤出后条带内（in_win）拖拽仅维持状态不重复触发，
-                // 松开时钩子侧 in_win 保持接收事件，放置区域不变
+                // 松开时钩子侧 in_win 保持接收事件，放置区域不变。
+                // 唤出事件带原因（drag / hover），前端据此在拖拽唤出时立即
+                // 进入可放置反馈（绳子彩色渐变），不必等 OLE DragEnter 到达
                 if left_down && edge_zone && drag_entered {
                     if !TOP_SHOWN.swap(true, Ordering::SeqCst) {
-                        let _ = app.emit("show-rope", ());
+                        let _ = app.emit("show-rope", "drag");
                     }
                 } else if !(left_down && in_win) {
                     TOP_SHOWN.store(false, Ordering::SeqCst);
+                }
+
+                // 拖拽唤出后光标可能贴顶静止（钩子无事件），轮询兜底切 capture：
+                // 与 hook_proc 同口径（revealed && (over || hit || (drag_file && in_win))）。
+                // 否则窗口保持穿透态，OLE DragEnter/Drop 落不进来，静止松开无法放置
+                if REVEALED.load(Ordering::SeqCst) && left_down && in_win {
+                    let over = OVERRIDE.load(Ordering::SeqCst);
+                    let capture = over || hit || (left_down && in_win);
+                    if CAPTURING.load(Ordering::SeqCst) != capture {
+                        CAPTURING.store(capture, Ordering::SeqCst);
+                        if let Some(tx) = TX.get() {
+                            let _ = tx.send(Msg::Capture(capture));
+                        }
+                    }
                 }
 
                 // 顶部悬停状态机（无需按键，按住左键/拖动窗口时交给拖拽状态机）
@@ -303,7 +320,7 @@ fn start_windows(app: AppHandle) {
                     let since = HOVER_SINCE.load(Ordering::SeqCst);
                     if since > 0 && now_ms().saturating_sub(since) >= 500 {
                         if !HOVER_SHOWN.swap(true, Ordering::SeqCst) {
-                            let _ = app.emit("show-rope", ());
+                            let _ = app.emit("show-rope", "hover");
                         }
                     }
                 }
@@ -491,10 +508,48 @@ fn start_macos(app: AppHandle) {
     // 其余透传下方窗口，对齐 Windows）。需要「辅助功能 / 输入监控」授权；
     // 未授权时回退到轮询粗粒度方案，并通过事件提示用户去授权。
     if ensure_tap(&app) {
+        // tap 是纯事件驱动：拖拽唤出绳子后光标贴顶静止时没有事件流，
+        // capture 不会重评（唤出前最后一个事件时 revealed 还是 false），
+        // 窗口保持穿透 → 收不到 draggingEntered → 原地松开无法 drop。
+        // 低频兜底线程只补 capture 切换，不参与触发状态机（避免重复 emit）
+        start_macos_capture_fallback();
         return;
     }
     let _ = app.emit("mac-tap-denied", ());
     start_macos_poll(app);
+}
+
+/// CGEventTap 静止竞态兜底：与 tap 回调同口径低频重评 capture。
+/// tap 正确切换时 CAPTURING 已是目标值，不会重复发送（幂等保护）。
+#[cfg(target_os = "macos")]
+fn start_macos_capture_fallback() {
+    std::thread::spawn(move || unsafe {
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            // tap 失效（授权被撤销等）：退出，未授权场景另有全量轮询线程
+            if !TAP_ACTIVE.load(Ordering::SeqCst) {
+                break;
+            }
+            let (lx, ly) = mouse_pos_logical();
+            let lbutton = pressed_left_button();
+            let (in_win, hit) = {
+                let guard = REGIONS.lock().unwrap();
+                match guard.as_ref() {
+                    Some(r) => (
+                        ly >= 0.0 && ly <= r.panel_h && lx >= 0.0 && lx <= r.win_w,
+                        r.rects.iter().any(|rc| in_rect(lx, ly, rc)),
+                    ),
+                    None => (false, false),
+                }
+            };
+            let capture = REVEALED.load(Ordering::SeqCst)
+                && (OVERRIDE.load(Ordering::SeqCst) || hit || (lbutton && in_win));
+            if CAPTURING.load(Ordering::SeqCst) != capture {
+                CAPTURING.store(capture, Ordering::SeqCst);
+                tx_send(Msg::Capture(capture));
+            }
+        }
+    });
 }
 
 /// 未获授权时的粗粒度回退方案（保留原行为：面板显示时整条面板不可穿透）。
@@ -559,7 +614,7 @@ fn start_macos_poll(app: AppHandle) {
             // 松开时轮询侧 in_win 保持接收事件，放置区域不变
             if lbutton && edge_zone && drag_entered {
                 if !TOP_SHOWN.swap(true, Ordering::SeqCst) {
-                    let _ = app.emit("show-rope", ());
+                    let _ = app.emit("show-rope", "drag");
                 }
             } else if !(lbutton && in_win) {
                 TOP_SHOWN.store(false, Ordering::SeqCst);
@@ -581,7 +636,7 @@ fn start_macos_poll(app: AppHandle) {
                 let since = HOVER_SINCE.load(Ordering::SeqCst);
                 if since > 0 && now_ms().saturating_sub(since) >= 500 {
                     if !HOVER_SHOWN.swap(true, Ordering::SeqCst) {
-                        let _ = app.emit("show-rope", ());
+                        let _ = app.emit("show-rope", "hover");
                     }
                 }
             }
@@ -842,7 +897,7 @@ extern "C" fn cg_tap_callback(
     if lbutton && edge_zone && drag_entered {
         if !TOP_SHOWN.swap(true, Ordering::SeqCst) {
             if let Some(app) = APP.get() {
-                let _ = app.emit("show-rope", ());
+                let _ = app.emit("show-rope", "drag");
             }
         }
     } else if !(lbutton && in_win) {
@@ -863,7 +918,7 @@ extern "C" fn cg_tap_callback(
         if since > 0 && now_ms().saturating_sub(since) >= 500 {
             if !HOVER_SHOWN.swap(true, Ordering::SeqCst) {
                 if let Some(app) = APP.get() {
-                    let _ = app.emit("show-rope", ());
+                    let _ = app.emit("show-rope", "hover");
                 }
             }
         }

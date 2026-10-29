@@ -629,8 +629,22 @@ export default function App() {
       if (revealedRef.current) hideNow();
       else reveal();
     });
-    // 拖拽文件到屏幕顶部 100px 持续 0.3s → 显示
-    const un5 = listen("show-rope", () => reveal());
+    // 拖拽文件到屏幕顶部 → 显示（payload = 触发原因）。
+    // drag：拖入文件唤出——光标贴顶静止时 OLE DragEnter（Windows）/
+    // draggingEntered（macOS tap 路径）可能迟迟不到，这里立即进入可放置
+    // 反馈（绳子彩色渐变 + 阻止闲置隐藏），与「松开即挂载」的预期对齐；
+    // 真正的 enter/leave 到达后再接管反馈的开关
+    const un5 = listen<string | undefined>("show-rope", (e) => {
+      const reason = e.payload;
+      const isDrag = reason === "drag";
+      if (isDrag) {
+        // 直接清 ref 再 setState：scheduleHide 读 ref 判定，异步渲染不影响
+        dragHoverRef.current = true;
+        setDragHover(true);
+        cancelHide();
+      }
+      reveal();
+    });
     // 托盘菜单「使用说明」：唤出绳子并弹出说明弹窗
     const un8 = listen("show-help", () => {
       reveal();
