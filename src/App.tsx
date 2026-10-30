@@ -639,10 +639,12 @@ export default function App() {
       else reveal();
     });
     // 拖拽文件到屏幕顶部 → 显示（payload = 触发原因）。
-    // drag：拖入文件唤出——光标贴顶静止时 OLE DragEnter（Windows）/
-    // draggingEntered（macOS tap 路径）可能迟迟不到，这里立即进入可放置
-    // 反馈（绳子彩色渐变 + 阻止闲置隐藏），与「松开即挂载」的预期对齐；
-    // 真正的 enter/leave 到达后再接管反馈的开关
+    // drag（Windows）：由 native OLE 通道（filedrop）在 DragEnter 验证拖拽载荷
+    // 确含文件（CF_HDROP）后发出——不再由鼠标手势启发式直接唤出，划选文字
+    //（飞书 docx 等，手势与拖文件无法区分）不会误弹绳子；
+    // drag（macOS）/ hover：仍由全局鼠标监听触发。
+    // drag 唤出时立即进入可放置反馈（绳子彩色渐变 + 阻止闲置隐藏），
+    // 与「松开即挂载」的预期对齐；真正的 enter/leave 到达后再接管反馈的开关
     const un5 = listen<string | undefined>("show-rope", (e) => {
       const reason = e.payload;
       const isDrag = reason === "drag";
@@ -753,9 +755,14 @@ export default function App() {
         }
         if (IS_MAC) setDragHover(true);
       } else if (e.payload.type === "drop") {
-        addPaths(e.payload.paths, "drag");
-        if (IS_MAC) setDragHover(false);
-        reveal();
+        // Windows：wry/WebView2 对非文件拖拽（划选文字等）可能带着上一次
+        // 文件拖拽的残留 paths 触发 drop，误把旧图片挂上绳子；真文件拖放由
+        // native-drop（OLE CF_HDROP 验证）通道接管，这里仅 macOS 处理
+        if (IS_MAC) {
+          addPaths(e.payload.paths, "drag");
+          setDragHover(false);
+          reveal();
+        }
       } else if (e.payload.type === "leave") {
         wiggleDone = false;
         if (IS_MAC) {
@@ -777,6 +784,9 @@ export default function App() {
         if (ty === "enter") {
           setDragHover(true);
           cancelHide();
+          // enter = OLE 已验证含文件（CF_HDROP）：直接唤出。与 show-rope("drag")
+          //（同一处发出）互为兜底，任一事件丢失都能弹绳
+          reveal();
         } else if (ty === "leave") {
           setDragHover(false);
           // 直接清 ref（setState 异步渲染，scheduleHide 读到旧值会误判仍在拖拽）

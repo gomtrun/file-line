@@ -41,14 +41,39 @@ static PANEL_HOVER: AtomicBool = AtomicBool::new(false);
 /// 面板是否显示（show_rope / hide_rope 同步），滚轮拦截仅在显示时生效。
 static REVEALED: AtomicBool = AtomicBool::new(false);
 
-/// 顶部拖拽检测：光标进入顶部触发区且左键按住（Win 贴顶 / mac 顶部 20px），
+/// 顶部拖拽检测：光标进入顶部触发区且左键按住（mac 顶部 20px），
 /// 进入即唤出；已唤出后条带内拖拽仅维持状态。TOP_SHOWN 为防重复 emit 的锁。
+/// Windows 已改为「OLE 载荷验证后唤出」（见轮询线程「拖拽探针」与
+/// filedrop 的 DragEnter），不再使用本状态。
 static TOP_SHOWN: AtomicBool = AtomicBool::new(false);
 
 /// 顶部悬停检测：光标（无需按键）停留在主屏顶部 20px 内
 static HOVER_ACTIVE: AtomicBool = AtomicBool::new(false);
 static HOVER_SINCE: AtomicU64 = AtomicU64::new(0);
 static HOVER_SHOWN: AtomicBool = AtomicBool::new(false);
+
+/// 拖拽探针已临时显示条带窗口（仅 Windows）。窗口平时随绳子收起而隐藏，
+/// 隐藏窗口收不到任何 OLE 命中测试——探针须先显示「空窗口」（绳子未唤出
+/// 时前端不渲染内容，视觉不可见），DragEnter 才能送达并验证；验证通过
+///（CF_HDROP）由 filedrop 发 show-rope("drag") 真正唤出；会话结束仍未
+/// 验证（划选文字等无文件载荷）则重新隐藏，用户无感。
+#[cfg(windows)]
+static PROBE_SHOWN: AtomicBool = AtomicBool::new(false);
+
+/// —— 空闲不变式清扫器（仅 Windows，防御性兜底）——
+/// 探针窗口的显示 / 隐藏走多条异步封送路径（tao 事件循环、延迟线程、
+/// 前端 reveal/hide 流程），任何一条时序错位都可能把窗口留在显示态
+///（tao 的 hide 在缓存错位时是空操作，见 lib.rs force_hide 注释）。
+/// 轮询线程持续断言：非拖拽 + 未唤出 + 无探针 + 无菜单 ⇒ 窗口必隐藏，
+/// 违反即强制收摊，杜绝「看不见的置顶条带吞掉下方窗口的点击」。
+#[cfg(windows)]
+static LAST_BUTTON_MS: AtomicU64 = AtomicU64::new(0);
+/// REVEALED 由 true → false 的时刻（收起动画 ~1.33s，期间不清扫）
+#[cfg(windows)]
+static REVEALED_OFF_MS: AtomicU64 = AtomicU64::new(0);
+/// 空闲收摊是否已确保（状态转换去重，窗口合法显示时置 false）
+#[cfg(windows)]
+static IDLE_HIDDEN: AtomicBool = AtomicBool::new(true);
 
 /// 全局左键按下起点（Windows 物理像素 / macOS 逻辑点）。
 /// 鼠标钩子层面拿不到 OLE 拖拽 payload（那只有拖放目标窗口能收到），
@@ -68,6 +93,12 @@ enum Msg {
     Wheel { dx: i32, dy: i32 },
     /// 条带区域内鼠标逻辑坐标（Dock 放大联动；None = 离开条带）
     Mouse { pos: Option<(f64, f64)> },
+    /// 拖拽探针显示 / 隐藏「空窗口」（仅 Windows：隐藏窗口收不到 OLE 拖拽）
+    #[cfg(windows)]
+    ProbeWindow(bool),
+    /// 空闲不变式兜底：确保窗口真的隐藏 + 恢复穿透（仅 Windows）
+    #[cfg(windows)]
+    EnsureHidden,
 }
 static TX: OnceLock<Sender<Msg>> = OnceLock::new();
 
@@ -89,6 +120,9 @@ pub fn reset_triggers() {
     HOVER_ACTIVE.store(false, Ordering::SeqCst);
     HOVER_SINCE.store(0, Ordering::SeqCst);
     HOVER_SHOWN.store(false, Ordering::SeqCst);
+    // 探针状态一并复位（hide_rope 路径窗口已隐藏，保持一致）
+    #[cfg(windows)]
+    PROBE_SHOWN.store(false, Ordering::SeqCst);
     // 若残留「可命中」状态（如拖拽收起瞬间的竞态），恢复鼠标穿透：
     // 否则隐藏/收起中的条带会吃掉下方窗口在顶部区域的点击与拖拽
     if CAPTURING.swap(false, Ordering::SeqCst) {
@@ -122,6 +156,18 @@ pub fn set_override(on: bool) {
 /// 面板显示 / 隐藏（show_rope / hide_rope 命令调用处同步）。
 pub fn set_revealed(on: bool) {
     REVEALED.store(on, Ordering::SeqCst);
+    #[cfg(windows)]
+    {
+        if on {
+            // 唤出后窗口生命周期交回 reveal / hide 流程，探针标记复位
+            //（延迟收摊线程据此放弃隐藏）；清扫器同步「已显示」
+            PROBE_SHOWN.store(false, Ordering::SeqCst);
+            IDLE_HIDDEN.store(false, Ordering::SeqCst);
+        } else {
+            // 记录收起时刻：清扫器避开收起动画（~1.33s）窗口
+            REVEALED_OFF_MS.store(now_ms(), Ordering::SeqCst);
+        }
+    }
 }
 
 /// 面板当前是否显示（启动预热结束时判断是否该隐藏窗口）。
@@ -196,6 +242,63 @@ pub fn start(app: AppHandle) {
                     Msg::Mouse { pos } => {
                         let _ = app.emit("panel-mouse", pos);
                     }
+                    #[cfg(windows)]
+                    Msg::ProbeWindow(show) => {
+                        if show {
+                            if let Some(win) = app.get_webview_window("main") {
+                                let _ = win.show();
+                            }
+                            // 窗口从隐藏恢复显示时 WebView2 会异步销毁并重建深层
+                            // 子窗口（drop 目标所在）。DragEnter 验证依赖我们的注册
+                            // 覆盖新子窗口，立即 + 分批重试补注册（幂等：REGISTERED
+                            // 命中的窗口用 OLE 属性验活，HWND 复用也能正确重注册）
+                            let app2 = app.clone();
+                            std::thread::spawn(move || {
+                                for delay_ms in [0u64, 120, 300, 600, 1000] {
+                                    if delay_ms > 0 {
+                                        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                                    }
+                                    let app3 = app2.clone();
+                                    let _ = app2.run_on_main_thread(move || {
+                                        crate::filedrop::install(&app3)
+                                    });
+                                }
+                            });
+                        } else {
+                            // 延迟收摊：左键弹起瞬间 OLE Drop 才开始投递，立即隐藏
+                            // 会丢掉「贴顶静止后直接松手」的放置。留 250ms，期间
+                            // 已唤出（REVEALED）或新探针会话开始则放弃隐藏。
+                            // 用 force_hide（tao hide + 裸 SW_HIDE）：tao 的 hide
+                            // 在缓存错位时是空操作，窗口会残留成「看不见但吞点击」
+                            let app2 = app.clone();
+                            std::thread::spawn(move || {
+                                std::thread::sleep(std::time::Duration::from_millis(250));
+                                if is_revealed() || probe_window_active() {
+                                    return;
+                                }
+                                if let Some(win) = app2.get_webview_window("main") {
+                                    crate::force_hide(&win);
+                                }
+                            });
+                        }
+                    }
+                    #[cfg(windows)]
+                    Msg::EnsureHidden => {
+                        // 消息处理时状态可能已变（菜单刚打开 / 探针刚启动）：
+                        // 复查后再收摊，避免误伤合法的「窗口显示中」状态
+                        if !is_revealed()
+                            && !probe_window_active()
+                            && !OVERRIDE.load(Ordering::SeqCst)
+                        {
+                            if let Some(win) = app.get_webview_window("main") {
+                                crate::force_hide(&win);
+                                // 残留的可命中态一并复位（穿透恢复）
+                                if CAPTURING.swap(false, Ordering::SeqCst) {
+                                    let _ = win.set_ignore_cursor_events(true);
+                                }
+                            }
+                        }
+                    }
                 }
             }
         });
@@ -213,6 +316,12 @@ pub fn start(app: AppHandle) {
 
 #[cfg(windows)]
 fn start_windows(app: AppHandle) {
+    // 主窗口 HWND：钩子线程内同步切换点击穿透样式用（见 sync_capture_style）
+    if let Some(win) = app.get_webview_window("main") {
+        if let Ok(h) = win.hwnd() {
+            let _ = MAIN_HWND.set(h.0 as isize);
+        }
+    }
     // 顶部触发检测线程：主动轮询光标位置与左键状态，而非依赖鼠标消息驱动。
     // 光标贴屏幕最顶端静止时消息流可能中断（坐标钳位/注入过滤等），
     // 轮询保证悬停 1s 计时稳定进行。
@@ -222,6 +331,9 @@ fn start_windows(app: AppHandle) {
             use windows::Win32::Foundation::POINT;
             use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
             use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+
+            // 清扫器宽限基准：启动时刻（否则 unix 时间戳会让首个 tick 立即触发）
+            LAST_BUTTON_MS.store(now_ms(), Ordering::SeqCst);
 
             loop {
                 std::thread::sleep(std::time::Duration::from_millis(60));
@@ -257,7 +369,7 @@ fn start_windows(app: AppHandle) {
                             let in_win = ly >= 0.0 && ly <= r.panel_h && lx >= 0.0 && lx <= r.win_w;
                             // 悬停触发区：主屏最顶端 2 物理像素内（停留 1s 唤出）
                             let hover_zone = px >= 0.0 && py >= 0.0 && py <= 2.0 && px <= r.win_w * r.scale;
-                            // 拖拽触发区：顶部 50 逻辑像素内，拖入即唤出
+                            // 拖拽触发区：顶部 20 逻辑像素内（探针判定用）
                             let edge_zone = ly >= 0.0 && ly <= 20.0 && lx >= 0.0 && lx <= r.win_w;
                             // 「拖入」手势：按下起点在顶部触发区之外（点击/拖动浏览器
                             // 标签栏、标题栏的起点都在顶部条带内，不属于拖入文件），
@@ -277,30 +389,63 @@ fn start_windows(app: AppHandle) {
                         .unwrap_or((false, false, false, false, false))
                 };
 
-                // 顶部拖拽状态机：拖拽文件从条带外拖入顶部触发区立即唤出；
-                // 已唤出后条带内（in_win）拖拽仅维持状态不重复触发，
-                // 松开时钩子侧 in_win 保持接收事件，放置区域不变。
-                // 唤出事件带原因（drag / hover），前端据此在拖拽唤出时立即
-                // 进入可放置反馈（绳子彩色渐变），不必等 OLE DragEnter 到达
-                if left_down && edge_zone && drag_entered {
-                    if !TOP_SHOWN.swap(true, Ordering::SeqCst) {
-                        let _ = app.emit("show-rope", "drag");
-                    }
-                } else if !(left_down && in_win) {
-                    TOP_SHOWN.store(false, Ordering::SeqCst);
-                }
+                // 顶部拖拽「探针」：检测到疑似拖入手势（起点在条带外 + 已实际拖动
+                // + 光标进入顶部触发区）时不再直接唤出绳子——鼠标手势层无法区分
+                // 「拖文件」与「划选文字」（飞书 docx 等 Chromium 应用按住左键划选
+                // / 拖文字同样满足该手势，会误弹绳子）。这里仅把条带窗口切为可命中，
+                // 让 OLE DragEnter 送达 filedrop 的 NativeDropTarget；真文件拖拽
+                // （含 CF_HDROP）由其在 DragEnter 验证后发出 show-rope("drag")
+                // 唤出，划选文字无 CF_HDROP，绳子不出现。
+                let probe = left_down && edge_zone && drag_entered;
+
+                // 绳子未唤出时窗口大概率已随收起隐藏（清空卡片后即此态）：
+                // 隐藏窗口收不到 OLE 命中测试，探针须先显示「空窗口」
+                //（不可见）并分批重装拖放注册，DragEnter 才能送达验证
+                probe_session_start(probe);
 
                 // 拖拽唤出后光标可能贴顶静止（钩子无事件），轮询兜底切 capture：
-                // 与 hook_proc 同口径（revealed && (over || hit || (drag_file && in_win))）。
+                // 与 hook_proc 同口径（(revealed && (over || hit || (drag_file && in_win))) || probe）。
                 // 否则窗口保持穿透态，OLE DragEnter/Drop 落不进来，静止松开无法放置
-                if REVEALED.load(Ordering::SeqCst) && left_down && in_win {
+                if probe || (REVEALED.load(Ordering::SeqCst) && left_down && in_win) {
                     let over = OVERRIDE.load(Ordering::SeqCst);
-                    let capture = over || hit || (left_down && in_win);
+                    let capture = over || hit || (left_down && in_win) || probe;
                     if CAPTURING.load(Ordering::SeqCst) != capture {
                         CAPTURING.store(capture, Ordering::SeqCst);
+                        // 仅探针命中才同步摘穿透：press 驱动的转真必须走异步
+                        //（否则条带内的 press 被本窗口截走，点击穿透失效，
+                        // 见 sync_capture_style 的说明）
+                        if probe {
+                            sync_capture_style();
+                        }
                         if let Some(tx) = TX.get() {
                             let _ = tx.send(Msg::Capture(capture));
                         }
+                    }
+                }
+
+                // 拖拽会话结束（左键已松开）：探针窗口未换来唤出则重新隐藏
+                probe_session_end(lbutton);
+
+                // 空闲不变式清扫器：非拖拽 + 未唤出 + 无探针 + 无菜单强制交互，
+                // 且已过宽限期（弹起后 700ms——覆盖探针 250ms 收摊与 Drop 投递；
+                // 收起后 1.6s——避开前端收起动画）→ 确保窗口真的隐藏。
+                // 兜底一切异步封送时序错位留下的「显示残留」窗口
+                if lbutton {
+                    LAST_BUTTON_MS.store(now_ms(), Ordering::SeqCst);
+                }
+                let now = now_ms();
+                let idle_clean = !lbutton
+                    && !REVEALED.load(Ordering::SeqCst)
+                    && !PROBE_SHOWN.load(Ordering::SeqCst)
+                    && !OVERRIDE.load(Ordering::SeqCst)
+                    && now.saturating_sub(LAST_BUTTON_MS.load(Ordering::SeqCst)) > 700
+                    && {
+                        let off = REVEALED_OFF_MS.load(Ordering::SeqCst);
+                        off == 0 || now.saturating_sub(off) > 1600
+                    };
+                if idle_clean && !IDLE_HIDDEN.swap(true, Ordering::SeqCst) {
+                    if let Some(tx) = TX.get() {
+                        let _ = tx.send(Msg::EnsureHidden);
                     }
                 }
 
@@ -344,6 +489,78 @@ fn start_windows(app: AppHandle) {
         }
         let _ = UnhookWindowsHookEx(hook);
     });
+}
+
+/// 探针窗口当前是否处于「已显示待验证」状态
+#[cfg(windows)]
+pub fn probe_window_active() -> bool {
+    PROBE_SHOWN.load(Ordering::SeqCst)
+}
+
+/// 拖拽探针开始：疑似拖入手势 + 绳子未唤出（窗口大概率已随收起隐藏）→
+/// 显示空窗口并分批重装拖放注册，DragEnter 才能送达验证。
+/// 只切状态不唤出绳子：唤出与否以 filedrop 的 DragEnter 是否携带
+/// CF_HDROP（真文件）为准，划选文字不会误弹。
+#[cfg(windows)]
+fn probe_session_start(probe: bool) {
+    if probe
+        && !REVEALED.load(Ordering::SeqCst)
+        && !PROBE_SHOWN.swap(true, Ordering::SeqCst)
+    {
+        // 窗口即将显示：清扫器的「空闲已隐藏」断言失效
+        IDLE_HIDDEN.store(false, Ordering::SeqCst);
+        if let Some(tx) = TX.get() {
+            let _ = tx.send(Msg::ProbeWindow(true));
+        }
+    }
+}
+
+/// 拖拽会话结束（左键弹起）：探针窗口未换来唤出（无文件载荷）则重新隐藏
+#[cfg(windows)]
+fn probe_session_end(lbutton: bool) {
+    if !lbutton
+        && !REVEALED.load(Ordering::SeqCst)
+        && PROBE_SHOWN.swap(false, Ordering::SeqCst)
+    {
+        if let Some(tx) = TX.get() {
+            let _ = tx.send(Msg::ProbeWindow(false));
+        }
+    }
+}
+
+/// 钩子线程内同步清除主窗口的 WS_EX_TRANSPARENT（点击穿透）。
+///
+/// ⚠ 只允许在「探针命中」的转真路径调用（probe 为真）：探针的按下发生在
+/// 别处/更早，鼠标捕获由拖拽源持有，同步翻转只影响后续 OLE 命中测试。
+/// press 驱动的转真（drag_file && in_win：绳子唤出后在条带空白按下）
+/// 绝不能同步翻转——LL 钩子先于事件投递运行，同一条 press 会被本窗口
+/// 截走（点击穿透失效），必须走 tao 异步路径：毫秒级延迟足以让 press
+/// 先送达下方窗口并使其取得捕获，之后再翻转也无法抢走，点击照常穿透。
+///
+/// 同步翻转解决的是：tao 的 set_ignore_cursor_events 经线程封送 + 事件
+/// 循环排队有毫秒级延迟，探针拖入顶部那条鼠标移动被 OLE 命中测试时窗口
+/// 还是穿透态，DragEnter 落空；光标贴顶静止后没有下一次命中测试，绳子
+/// 永远不弹。在钩子回调内直接翻样式，保证同一条鼠标事件即可命中本窗口。
+/// WS_EX_LAYERED 等其余位留给 tao 异步路径全量清理（结果一致，幂等）。
+#[cfg(windows)]
+static MAIN_HWND: OnceLock<isize> = OnceLock::new();
+
+#[cfg(windows)]
+fn sync_capture_style() {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_TRANSPARENT,
+    };
+    if let Some(&h) = MAIN_HWND.get() {
+        let hwnd = HWND(h as *mut _);
+        unsafe {
+            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let transparent = WS_EX_TRANSPARENT.0 as isize;
+            if style & transparent != 0 {
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style & !transparent);
+            }
+        }
+    }
 }
 
 /// 前台线程是否处于窗口移动/缩放模态循环（正在拖动标题栏/窗口边缘）。
@@ -410,6 +627,12 @@ unsafe extern "system" fn hook_proc(
                 *origin = Some((info.pt.x as f64, info.pt.y as f64));
             } else {
                 *origin = None;
+                // 左键弹起 = 拖拽会话结束：复位 OLE 悬停深度。DragLeave 在
+                // 条带转回穿透态后可能丢失，残留计数会让后续会话的
+                // enter/leave 上报失真（拖文件到顶部绳子不弹）
+                crate::filedrop::reset_drag_depth();
+                // 探针窗口若仍未换来唤出（划选文字等），会话结束重新隐藏
+                probe_session_end(false);
             }
         }
         // 移动/按键才判断；注入事件忽略，避免程序化输入干扰
@@ -428,13 +651,24 @@ unsafe extern "system" fn hook_proc(
             let over = OVERRIDE.load(Ordering::SeqCst);
             let revealed = REVEALED.load(Ordering::SeqCst);
             let guard = REGIONS.lock().unwrap();
-            let (hit, in_win, lx, ly) = if let Some(r) = guard.as_ref() {
+            let (hit, in_win, edge_zone, drag_entered, lx, ly) = if let Some(r) = guard.as_ref() {
                 let (lx, ly) = (px / r.scale, py / r.scale);
                 let hit = r.rects.iter().any(|rc| in_rect(lx, ly, rc));
                 let in_win = ly >= 0.0 && ly <= r.panel_h && lx >= 0.0 && lx <= r.win_w;
-                (hit, in_win, lx, ly)
+                let edge_zone = ly >= 0.0 && ly <= 20.0 && lx >= 0.0 && lx <= r.win_w;
+                // 与轮询线程同口径：按下起点在顶部触发区外且已实际拖动
+                //（DRAG_ORIGIN 在本函数上方已按事件级更新，此处只读）
+                let drag_entered = DRAG_ORIGIN
+                    .lock()
+                    .unwrap()
+                    .map(|(sx, sy)| {
+                        let moved = ((px - sx) * (px - sx) + (py - sy) * (py - sy)).sqrt();
+                        sy / r.scale > 50.0 && moved >= DRAG_MOVE_PX
+                    })
+                    .unwrap_or(false);
+                (hit, in_win, edge_zone, drag_entered, lx, ly)
             } else {
-                (false, false, 0.0, 0.0)
+                (false, false, false, false, 0.0, 0.0)
             };
             drop(guard);
 
@@ -447,9 +681,24 @@ unsafe extern "system" fn hook_proc(
             //   处于可命中状态，把下方窗口的点击与拖动整片吞掉。
             // 面板隐藏 / 收起动画期间一律穿透，顶部区域的点击与
             // 拖拽（含拖其他软件窗口）直达下方窗口
-            let capture = revealed && (over || hit || (drag_file && in_win));
+            //
+            // 例外：拖拽探针（probe）——疑似拖入手势先把条带切为可命中
+            //（不受 revealed 门控），否则穿透态下 OLE DragEnter 永远到不了
+            // filedrop 的验证环节，绳子无法唤出。探针只切 capture 不唤出绳子：
+            // 划选文字（飞书 docx 等）同样满足该手势，唤出与否以 DragEnter
+            // 是否携带 CF_HDROP（真文件）为准
+            let probe = drag_file && edge_zone && drag_entered;
+            probe_session_start(probe);
+            let capture = probe || (revealed && (over || hit || (drag_file && in_win)));
             if CAPTURING.load(Ordering::SeqCst) != capture {
                 CAPTURING.store(capture, Ordering::SeqCst);
+                // 钩子回调先于事件投递运行，此处同步摘穿透可保证本次鼠标
+                // 事件被 OLE 命中测试时窗口已可命中——但仅限探针路径：
+                // press 驱动的转真（条带内按下）同步翻转会截走同一条 press，
+                // 点击穿透失效，必须走 tao 异步路径（见 sync_capture_style）
+                if probe {
+                    sync_capture_style();
+                }
                 if let Some(tx) = TX.get() {
                     let _ = tx.send(Msg::Capture(capture));
                 }

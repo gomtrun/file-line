@@ -41,6 +41,13 @@ mod imp {
 
     type DropFn = dyn Fn(Vec<String>, &str, i32, i32);
 
+    /// 左键弹起（拖拽会话结束，mousehook 事件级调用）时复位拖拽悬停深度：
+    /// DragLeave 在条带转回穿透态后可能丢失，残留计数会让后续会话的
+    /// enter/leave 上报失真。Drop / DragLeave 自身的复位逻辑不受影响。
+    pub fn reset_drag_depth() {
+        DRAG_DEPTH.store(0, std::sync::atomic::Ordering::SeqCst);
+    }
+
     /// 对主窗口全部后代子窗口注册统一的 drop target。必须在主线程（OLE STA）调用。
     /// 可重复调用：只注册 REGISTERED 中不存在的新窗口。
     pub fn install(app: &AppHandle) {
@@ -59,6 +66,13 @@ mod imp {
                     "native-drop",
                     serde_json::json!({ "paths": paths, "type": ty, "x": x, "y": y }),
                 );
+                // OLE 已验证拖拽载荷含文件（DragEnter 见到 CF_HDROP）→ 唤出绳子。
+                // 顶部拖拽唤出不再由 mousehook 的鼠标手势启发式直接触发——
+                // 划选文字（飞书 docx 等 Chromium 应用）同样满足手势会误弹绳子，
+                // 改由这里在载荷验证通过后发出
+                if ty == "enter" {
+                    let _ = app.emit("show-rope", "drag");
+                }
             });
 
         let register = |hwnd: HWND, handler: &std::rc::Rc<DropFn>| {
@@ -158,10 +172,11 @@ mod imp {
             if let Some(h) = unsafe { extract_hdrop(pDataObj.as_ref()) } {
                 unsafe { DragFinish(h) };
                 self.enter_valid.set(true);
-                let prev = DRAG_DEPTH.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                if prev == 0 {
-                    (self.listener)(vec![], "enter", 0, 0);
-                }
+                // 不再以 prev==0 门控上报：上一会话 DragLeave 丢失会让深度残留 1，
+                // 此后 enter 永远不再上报——拖文件到顶部绳子不弹。enter 上报在前端
+                // 幂等（setDragHover / reveal），跨子窗口重复到达无副作用
+                let _ = DRAG_DEPTH.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                (self.listener)(vec![], "enter", 0, 0);
             } else {
                 self.enter_valid.set(false);
             }
@@ -235,6 +250,8 @@ mod imp {
     use tauri::AppHandle;
     /// macOS 下 WebKit 原生处理拖放，无需 OLE 补注册。
     pub fn install(_app: &AppHandle) {}
+    /// Windows 专用（OLE 悬停深度复位）；macOS 空实现
+    pub fn reset_drag_depth() {}
 }
 
-pub use imp::install;
+pub use imp::{install, reset_drag_depth};

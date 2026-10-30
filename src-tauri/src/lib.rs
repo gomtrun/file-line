@@ -602,7 +602,7 @@ fn reveal_rope(app: &AppHandle) {
 /// 这里先调 tao 的 `hide()`（把缓存标志同步成 false），再补一次裸 SW_HIDE，
 /// 保证无论缓存状态如何，窗口都真的从屏幕上消失且状态自洽（不会影响下次 show）。
 #[cfg(windows)]
-fn force_hide(win: &tauri::WebviewWindow) {
+pub(crate) fn force_hide(win: &tauri::WebviewWindow) {
     let _ = win.hide();
     if let Ok(h) = win.hwnd() {
         use windows::Win32::Foundation::HWND;
