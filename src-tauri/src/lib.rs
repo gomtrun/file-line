@@ -566,6 +566,12 @@ fn set_capture_override(on: bool) {
 /// 显示绳子窗口（截图 / 顶部拖拽触发）。
 #[tauri::command]
 fn show_rope(app: AppHandle) {
+    reveal_rope(&app);
+}
+
+/// 唤出绳子：置 revealed + 显示窗口 + 置顶 + 延迟重装拖放注册。
+/// show_rope 命令与多开检测回调（第二实例启动）共用。
+fn reveal_rope(app: &AppHandle) {
     mousehook::set_revealed(true);
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.show();
@@ -715,6 +721,34 @@ fn request_mac_permission(app: AppHandle) -> bool {
 
 pub fn run() {
     tauri::Builder::default()
+        // 多开检测：必须最先注册。第二个实例启动时把启动事件转发到这里后自行退出。
+        // 行为：唤出绳子 + 弹原生对话框提示应用已在运行
+        .plugin(
+            tauri_plugin_single_instance::init(|app, _args, _cwd| {
+                // 唤出已运行实例的绳子（与 show_rope 同路径，含拖放重装）
+                reveal_rope(app);
+                let _ = app.emit("already-running", ());
+                // 弹窗提示（按当前界面语言取文案）
+                let lang = app
+                    .state::<AppState>()
+                    .lang
+                    .lock()
+                    .unwrap()
+                    .clone()
+                    .unwrap_or_else(|| "en".into());
+                let (title, body) = if lang == "zh" {
+                    ("晾衣绳", "文件晾衣绳已在运行中，无需重复启动。鼠标移入屏幕顶部悬停2秒，可进行查看。")
+                } else {
+                    ("Clothesline", "Clothesline is already running. No need to start it again.")
+                };
+                use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                app.dialog()
+                    .message(body)
+                    .title(title)
+                    .kind(MessageDialogKind::Info)
+                    .show(|_| {});
+            }),
+        )
         .plugin(tauri_plugin_drag::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::init(

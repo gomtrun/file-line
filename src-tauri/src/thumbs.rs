@@ -195,17 +195,18 @@ fn file_icon_thumb(app: &AppHandle, name: &str) -> Option<Thumb> {
     Some(t)
 }
 
-/// 提取 exe 内嵌图标（32px 大图标），失败返回 None（回退 exe.png）。
+/// 提取 shell 图标（32px 大图标）：exe 取内嵌图标，.lnk 解析为指向程序的桌面图标。
+/// 失败返回 None（回退类型图标）。
 #[cfg(windows)]
-fn exe_icon_thumb(app: &AppHandle, path: &str) -> Option<Thumb> {
-    let png = unsafe { exe_icon_png(path) }?;
+fn shell_icon_thumb(app: &AppHandle, path: &str) -> Option<Thumb> {
+    let png = unsafe { shell_icon_png(path) }?;
     let (w, h) = image::load_from_memory(&png)
         .ok()?
         .to_rgba8()
         .dimensions();
     let dir = app.path().app_data_dir().ok()?.join("thumbs");
     std::fs::create_dir_all(&dir).ok()?;
-    let p = dir.join(format!("file-exe-{:x}.png", fnv1a(path)));
+    let p = dir.join(format!("file-ico-{:x}.png", fnv1a(path)));
     std::fs::write(&p, &png).ok()?;
     Some(Thumb {
         kind: "file",
@@ -217,7 +218,7 @@ fn exe_icon_thumb(app: &AppHandle, path: &str) -> Option<Thumb> {
 }
 
 #[cfg(windows)]
-unsafe fn exe_icon_png(path: &str) -> Option<Vec<u8>> {
+unsafe fn shell_icon_png(path: &str) -> Option<Vec<u8>> {
     use windows::core::PCWSTR;
     use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
     use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
@@ -368,10 +369,11 @@ fn build_thumb(app: &AppHandle, path: &str, max_px: u32, is_dir: bool) -> Result
             return Ok(t);
         }
     }
-    // exe 优先显示程序内嵌图标，提取失败回退类型图标（仅 Windows 有 exe）
+    // exe / lnk 优先显示真实图标（exe 内嵌图标；lnk 解析为指向程序的桌面图标），
+    // 提取失败回退类型图标（仅 Windows）
     #[cfg(windows)]
-    if ext == "exe" {
-        if let Some(t) = exe_icon_thumb(app, path) {
+    if ext == "exe" || ext == "lnk" {
+        if let Some(t) = shell_icon_thumb(app, path) {
             return Ok(t);
         }
     }

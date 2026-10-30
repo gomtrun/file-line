@@ -693,6 +693,12 @@ export default function App() {
       const lang = e.payload === "zh" ? "zh" : "en";
       void i18next.changeLanguage(lang);
     });
+    // 多开检测：用户再次启动应用时，Rust 已唤出已运行实例的绳子，
+    // 前端同步 revealed 状态（否则 UI 停留在收起态，无法正常交互/收起）
+    const un16 = listen("already-running", () => {
+      cancelHide();
+      reveal();
+    });
     // 鼠标进入 / 离开面板区域（驱动闲置隐藏）
     const un6 = listen<boolean>("panel-hover", (e) => {
       hoverRef.current = !!e.payload;
@@ -813,6 +819,7 @@ export default function App() {
       un13.then((f) => f());
       un14.then((f) => f());
       un15.then((f) => f());
+      un16.then((f) => f());
       window.removeEventListener("card-drag-start", onDragStart);
       window.removeEventListener("card-drag-end", onDragEnd);
       window.removeEventListener("resize", onResize);
