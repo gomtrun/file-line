@@ -854,6 +854,12 @@ html[data-theme="dark"] .perm-btn.ghost {
   font-weight: 700;
   color: #222;
 }
+.help-ver {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #999;
+  margin-left: 4px;
+}
 .help-sub {
   margin-top: 4px;
   font-size: 11.5px;
@@ -902,6 +908,9 @@ html[data-theme="dark"] .help-inner {
 }
 html[data-theme="dark"] .help-title {
   color: #f0f0f0;
+}
+html[data-theme="dark"] .help-ver {
+  color: #85858d;
 }
 html[data-theme="dark"] .help-sub {
   color: #9a9aa2;

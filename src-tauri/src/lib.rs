@@ -227,6 +227,9 @@ struct Persisted {
     /// 隐藏晾衣绳上的特殊入口卡片（便笺管理入口），托盘菜单勾选
     #[serde(default, alias = "hideEntryCards")]
     hide_entry_cards: bool,
+    /// 自动挂载图片：是否监听剪贴板（截图 / 复制图片自动挂绳），默认开启
+    #[serde(default = "default_true", alias = "autoMountImages")]
+    auto_mount_images: bool,
     /// 界面语言（"zh" / "en"），缺省按系统地区推断
     #[serde(default)]
     lang: Option<String>,
@@ -236,6 +239,11 @@ struct Persisted {
     todos: Vec<PersistedTodo>,
     #[serde(default)]
     countdowns: Vec<PersistedCountdown>,
+}
+
+/// serde 缺省值：bool 默认 true（auto_mount_images 默认开启）
+fn default_true() -> bool {
+    true
 }
 
 fn read_state(app: &AppHandle) -> Persisted {
@@ -267,6 +275,7 @@ fn get_state(app: AppHandle) -> serde_json::Value {
         })).collect::<Vec<_>>(),
         "size": p.size,
         "hideEntryCards": p.hide_entry_cards,
+        "autoMountImages": p.auto_mount_images,
         "lang": p.lang,
         "notes": p.notes.iter().map(|n| serde_json::json!({
             "id": n.id,
@@ -313,12 +322,15 @@ fn save_state(
     let size = app.state::<AppState>().size.lock().unwrap().as_str().to_string();
     // 语言由托盘菜单维护（AppState 内存事实源），前端 save_state 不覆盖
     let lang = app.state::<AppState>().lang.lock().unwrap().clone();
+    // 自动挂载图片开关由托盘菜单维护（读磁盘保留，前端 save_state 不覆盖）
+    let auto_mount_images = read_state(&app).auto_mount_images;
     write_state(
         &app,
         &Persisted {
             items,
             size: Some(size),
             hide_entry_cards,
+            auto_mount_images,
             lang,
             notes,
             todos,
@@ -789,6 +801,8 @@ pub fn run() {
             }
             // 恢复「隐藏入口卡片」开关（托盘菜单勾选态）
             *app.state::<AppState>().hide_entry_cards.lock().unwrap() = st.hide_entry_cards;
+            // 恢复「自动挂载图片」开关（剪贴板监听，默认开启）
+            clipboard::set_watch_enabled(st.auto_mount_images);
             // 恢复语言偏好；未持久化过则按系统地区推断（zh-* → zh，其它 → en）。
             // sys-locale 跨平台取首选语言，失败按英文
             let detected = sys_locale::get_locale()
@@ -844,6 +858,7 @@ struct TrayText {
     countdown_new: &'static str,
     note_open: &'static str,
     hide_entry: &'static str,
+    auto_mount: &'static str,
     language: &'static str,
     lang_zh: &'static str,
     lang_en: &'static str,
@@ -863,6 +878,7 @@ const TRAY_ZH: TrayText = TrayText {
     countdown_new: "新增倒计时",
     note_open: "打开笔记本",
     hide_entry: "隐藏入口卡片",
+    auto_mount: "自动挂载图片",
     language: "语言",
     lang_zh: "中文",
     lang_en: "English",
@@ -882,6 +898,7 @@ const TRAY_EN: TrayText = TrayText {
     countdown_new: "New Countdown",
     note_open: "Open Notebook",
     hide_entry: "Hide entry card",
+    auto_mount: "Auto mount images",
     language: "Language",
     lang_zh: "中文",
     lang_en: "English",
@@ -910,6 +927,7 @@ struct TrayItems {
     countdown_new: MenuItem<Wry>,
     note_open: MenuItem<Wry>,
     hide_entry: CheckMenuItem<Wry>,
+    auto_mount: CheckMenuItem<Wry>,
     help: MenuItem<Wry>,
     lang_menu: Submenu<Wry>,
     lang_zh: CheckMenuItem<Wry>,
@@ -931,6 +949,7 @@ fn apply_tray_lang(app: &AppHandle, items: &TrayItems, lang: &str) {
     let _ = items.countdown_new.set_text(txt.countdown_new);
     let _ = items.note_open.set_text(txt.note_open);
     let _ = items.hide_entry.set_text(txt.hide_entry);
+    let _ = items.auto_mount.set_text(txt.auto_mount);
     let _ = items.help.set_text(txt.help);
     let _ = items.lang_menu.set_text(txt.language);
     let _ = items.lang_zh.set_text(txt.lang_zh);
@@ -983,6 +1002,16 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         *app_state.hide_entry_cards.lock().unwrap(),
         None::<&str>,
     )?;
+    // 自动挂载图片：勾选 = 监听剪贴板（截图 / 复制图片自动挂绳）。
+    // 勾选态取持久化值（setup 时已恢复到 clipboard 开关），默认开启
+    let auto_mount = CheckMenuItem::with_id(
+        app,
+        "auto-mount-images",
+        txt.auto_mount,
+        true,
+        clipboard::watch_enabled(),
+        None::<&str>,
+    )?;
     // 待办入口：与便笺同款（新建待办 + 挂卡片 + 编辑窗）
     let todo_new = MenuItem::with_id(app, "todo-new", txt.todo_new, true, None::<&str>)?;
     // 倒计时入口：与待办同款（新建倒计时 + 挂卡片 + 编辑窗）
@@ -998,7 +1027,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let menu = Menu::with_items(
         app,
         &[
-            &note_new, &todo_new, &countdown_new, &note_open, &hide_entry, &sep,
+            &note_new, &todo_new, &countdown_new, &note_open, &hide_entry, &auto_mount, &sep,
             &lang_menu, &help, &sep,
             &size_menu, &autostart, &sep, &quit,
         ],
@@ -1010,6 +1039,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let (small_h, medium_h, large_h) = (small.clone(), medium.clone(), large.clone());
     let autostart_h = autostart.clone();
     let hide_entry_h = hide_entry.clone();
+    let auto_mount_h = auto_mount.clone();
     // 语言菜单文本随语言切换重建，需持有全部可变文本菜单项 handle
     let tray_items_lang = TrayItems {
         note_new: note_new.clone(),
@@ -1017,6 +1047,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         countdown_new: countdown_new.clone(),
         note_open: note_open.clone(),
         hide_entry: hide_entry.clone(),
+        auto_mount: auto_mount.clone(),
         help: help.clone(),
         lang_menu: lang_menu.clone(),
         lang_zh: lang_zh.clone(),
@@ -1068,6 +1099,20 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                     };
                     let _ = hide_entry_h.set_checked(on);
                     let _ = app.emit("hide-entry-cards", on);
+                }
+                "auto-mount-images" => {
+                    // 自动挂载图片：翻转剪贴板监听开关，显式落到目标勾选态
+                    // （Windows 点击时系统已自动翻转过菜单勾选态，不能读 is_checked 取反），
+                    // 并持久化。取消勾选后 watcher 不再读取剪贴板内容
+                    let on = {
+                        let mut p = read_state(app);
+                        p.auto_mount_images = !p.auto_mount_images;
+                        let on = p.auto_mount_images;
+                        write_state(app, &p);
+                        on
+                    };
+                    clipboard::set_watch_enabled(on);
+                    let _ = auto_mount_h.set_checked(on);
                 }
                 "help" => {
                     // 弹出使用说明：由前端渲染与卡片同款的弹窗

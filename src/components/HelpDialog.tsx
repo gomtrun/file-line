@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { HELP_COL1, HELP_COL2, HELP_COL3, type HelpSection } from "../i18n/helpStructure";
+import pkg from "../../package.json";
 
 interface Section {
   title: string;
@@ -186,7 +187,10 @@ export default function HelpDialog({
             onPointerUp={onHeadUp}
             onPointerCancel={onHeadUp}
           >
-            <div className="help-title">{t("help.title")}</div>
+            <div className="help-title">
+              {t("help.title")}
+              <span className="help-ver">（v{pkg.version}）</span>
+            </div>
             <div className="help-sub">{t("help.sub")}</div>
           </div>
           <div className="help-body">

@@ -17,6 +17,7 @@ export default {
       newCountdown: "新增倒计时",
       openNotebook: "打开笔记本",
       hideEntryCards: "隐藏入口卡片",
+      autoMountImages: "自动挂载图片",
       language: "语言",
       zh: "中文",
       en: "English",

@@ -17,6 +17,7 @@ export default {
       newCountdown: "New Countdown",
       openNotebook: "Open Notebook",
       hideEntryCards: "Hide entry card",
+      autoMountImages: "Auto mount images",
       language: "Language",
       zh: "中文",
       en: "English",

@@ -13,6 +13,20 @@ use tauri::Manager;
 /// 自己写入剪贴板后的 sequence/change 计数，监听时跳过，避免回环。
 static SELF_SEQ: AtomicU32 = AtomicU32::new(0);
 
+/// 剪贴板监听总开关（托盘菜单「自动挂载图片」）：false 时 watcher
+/// 纯轮询空转，不读剪贴板内容。AtomicBool 免锁，watcher 线程热路径读取
+static WATCH_ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// 设置剪贴板监听开关（托盘菜单点击时由 lib.rs 调用）
+pub fn set_watch_enabled(on: bool) {
+    WATCH_ENABLED.store(on, Ordering::SeqCst);
+}
+
+/// 当前开关状态（构建托盘菜单勾选态用）
+pub fn watch_enabled() -> bool {
+    WATCH_ENABLED.load(Ordering::SeqCst)
+}
+
 const IMAGE_EXTS: [&str; 7] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif"];
 // 仅 Windows 剪贴板位图路径使用（CF_DIB 大小上限）。macOS 路径不读，抑制其 dead_code。
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -59,6 +73,12 @@ mod imp {
             let mut last = unsafe { GetClipboardSequenceNumber() };
             loop {
                 std::thread::sleep(Duration::from_millis(500));
+                if !WATCH_ENABLED.load(Ordering::SeqCst) {
+                    // 关闭监听期间序列号照常前进，这里同步基线，
+                    // 重新开启后不会把关闭期间的内容补挂上绳
+                    last = unsafe { GetClipboardSequenceNumber() };
+                    continue;
+                }
                 let seq = unsafe { GetClipboardSequenceNumber() };
                 if seq == 0 || seq == last {
                     continue;
@@ -460,6 +480,12 @@ mod imp {
             let mut last = change_count();
             loop {
                 std::thread::sleep(Duration::from_millis(500));
+                if !WATCH_ENABLED.load(Ordering::SeqCst) {
+                    // 关闭监听期间 changeCount 照常前进，同步基线，
+                    // 重新开启后不会补挂关闭期间的内容
+                    last = change_count();
+                    continue;
+                }
                 let c = change_count();
                 if c == last {
                     continue;
