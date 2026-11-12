@@ -51,6 +51,12 @@ static TOP_SHOWN: AtomicBool = AtomicBool::new(false);
 static HOVER_ACTIVE: AtomicBool = AtomicBool::new(false);
 static HOVER_SINCE: AtomicU64 = AtomicU64::new(0);
 static HOVER_SHOWN: AtomicBool = AtomicBool::new(false);
+/// 悬停横扫抑制：进入触发区（或上次重置）时的 X 锚点，f64 位模式存储，0 = 未设置。
+/// 沿顶部横移累计超过 50px 视为扫过 → 中止本次触发并把锚点重置到当前位置，
+/// 光标停下后停留时间重新起算（连续移动时每 50px 重置一次，不会中途唤出）
+static HOVER_ANCHOR_X: AtomicU64 = AtomicU64::new(0);
+/// 悬停横扫判定阈值（px）
+const HOVER_SWIPE_PX: f64 = 50.0;
 
 /// 拖拽探针已临时显示条带窗口（仅 Windows）。窗口平时随绳子收起而隐藏，
 /// 隐藏窗口收不到任何 OLE 命中测试——探针须先显示「空窗口」（绳子未唤出
@@ -120,6 +126,7 @@ pub fn reset_triggers() {
     HOVER_ACTIVE.store(false, Ordering::SeqCst);
     HOVER_SINCE.store(0, Ordering::SeqCst);
     HOVER_SHOWN.store(false, Ordering::SeqCst);
+    HOVER_ANCHOR_X.store(0, Ordering::SeqCst);
     // 探针状态一并复位（hide_rope 路径窗口已隐藏，保持一致）
     #[cfg(windows)]
     PROBE_SHOWN.store(false, Ordering::SeqCst);
@@ -451,6 +458,16 @@ fn start_windows(app: AppHandle) {
 
                 // 顶部悬停状态机（无需按键，按住左键/拖动窗口时交给拖拽状态机）
                 if !lbutton && hover_zone {
+                    // 横扫抑制：沿顶部横移累计超过阈值 → 视为扫过，作废本次
+                    // 停留计时并把锚点移到当前位置，光标停下后重新起算
+                    let ax = f64::from_bits(HOVER_ANCHOR_X.load(Ordering::SeqCst));
+                    if ax == 0.0 {
+                        HOVER_ANCHOR_X.store(px.to_bits(), Ordering::SeqCst);
+                    } else if (px - ax).abs() >= HOVER_SWIPE_PX {
+                        HOVER_SINCE.store(now_ms(), Ordering::SeqCst);
+                        HOVER_SHOWN.store(false, Ordering::SeqCst);
+                        HOVER_ANCHOR_X.store(px.to_bits(), Ordering::SeqCst);
+                    }
                     if HOVER_SINCE.load(Ordering::SeqCst) == 0 {
                         HOVER_SINCE.store(now_ms(), Ordering::SeqCst);
                     }
@@ -459,6 +476,7 @@ fn start_windows(app: AppHandle) {
                     HOVER_ACTIVE.store(false, Ordering::SeqCst);
                     HOVER_SINCE.store(0, Ordering::SeqCst);
                     HOVER_SHOWN.store(false, Ordering::SeqCst);
+                    HOVER_ANCHOR_X.store(0, Ordering::SeqCst);
                 }
 
                 if !HOVER_SHOWN.load(Ordering::SeqCst) && HOVER_ACTIVE.load(Ordering::SeqCst) {
@@ -871,6 +889,16 @@ fn start_macos_poll(app: AppHandle) {
 
             // 顶部悬停状态机（无需按键）
             if !lbutton && hover_zone {
+                // 横扫抑制：沿顶部横移累计超过阈值 → 作废本次停留计时，
+                // 锚点移到当前位置，光标停下后重新起算
+                let ax = f64::from_bits(HOVER_ANCHOR_X.load(Ordering::SeqCst));
+                if ax == 0.0 {
+                    HOVER_ANCHOR_X.store(lx.to_bits(), Ordering::SeqCst);
+                } else if (lx - ax).abs() >= HOVER_SWIPE_PX {
+                    HOVER_SINCE.store(now_ms(), Ordering::SeqCst);
+                    HOVER_SHOWN.store(false, Ordering::SeqCst);
+                    HOVER_ANCHOR_X.store(lx.to_bits(), Ordering::SeqCst);
+                }
                 if HOVER_SINCE.load(Ordering::SeqCst) == 0 {
                     HOVER_SINCE.store(now_ms(), Ordering::SeqCst);
                 }
@@ -879,6 +907,7 @@ fn start_macos_poll(app: AppHandle) {
                 HOVER_ACTIVE.store(false, Ordering::SeqCst);
                 HOVER_SINCE.store(0, Ordering::SeqCst);
                 HOVER_SHOWN.store(false, Ordering::SeqCst);
+                HOVER_ANCHOR_X.store(0, Ordering::SeqCst);
             }
 
             if !HOVER_SHOWN.load(Ordering::SeqCst) && HOVER_ACTIVE.load(Ordering::SeqCst) {
@@ -1153,6 +1182,16 @@ extern "C" fn cg_tap_callback(
         TOP_SHOWN.store(false, Ordering::SeqCst);
     }
     if !lbutton && hover_zone {
+        // 横扫抑制：沿顶部横移累计超过阈值 → 作废本次停留计时，
+        // 锚点移到当前位置，光标停下后重新起算
+        let ax = f64::from_bits(HOVER_ANCHOR_X.load(Ordering::SeqCst));
+        if ax == 0.0 {
+            HOVER_ANCHOR_X.store(lx.to_bits(), Ordering::SeqCst);
+        } else if (lx - ax).abs() >= HOVER_SWIPE_PX {
+            HOVER_SINCE.store(now_ms(), Ordering::SeqCst);
+            HOVER_SHOWN.store(false, Ordering::SeqCst);
+            HOVER_ANCHOR_X.store(lx.to_bits(), Ordering::SeqCst);
+        }
         if HOVER_SINCE.load(Ordering::SeqCst) == 0 {
             HOVER_SINCE.store(now_ms(), Ordering::SeqCst);
         }
@@ -1161,6 +1200,7 @@ extern "C" fn cg_tap_callback(
         HOVER_ACTIVE.store(false, Ordering::SeqCst);
         HOVER_SINCE.store(0, Ordering::SeqCst);
         HOVER_SHOWN.store(false, Ordering::SeqCst);
+        HOVER_ANCHOR_X.store(0, Ordering::SeqCst);
     }
     if !HOVER_SHOWN.load(Ordering::SeqCst) && HOVER_ACTIVE.load(Ordering::SeqCst) {
         let since = HOVER_SINCE.load(Ordering::SeqCst);
