@@ -18,6 +18,7 @@ export default {
       openNotebook: "Open Notebook",
       hideEntryCards: "Hide entry card",
       autoMountImages: "Auto mount images",
+      triggerArea: "Select trigger area",
       language: "Language",
       zh: "中文",
       en: "English",
@@ -29,6 +30,13 @@ export default {
       autostart: "Launch at Login",
       quit: "Quit",
       tooltip: "Clothesline: double-click to show/hide, right-click for menu",
+    },
+    triggerPicker: {
+      hint: "Drag horizontally inside the box to choose where the clothesline can be summoned; drag the side handles to fine-tune. Esc to cancel",
+      cancel: "Cancel",
+      reset: "Reset",
+      confirm: "Confirm",
+      full: "Full width",
     },
     menu: {
       editNote: "Edit note",

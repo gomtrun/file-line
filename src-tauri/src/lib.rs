@@ -230,6 +230,9 @@ struct Persisted {
     /// 自动挂载图片：是否监听剪贴板（截图 / 复制图片自动挂绳），默认开启
     #[serde(default = "default_true", alias = "autoMountImages")]
     auto_mount_images: bool,
+    /// 触发区域（托盘「选择触发区域」）：屏幕宽度比例区间 [start, end]，缺省全宽
+    #[serde(default, alias = "triggerRange")]
+    trigger_range: Option<(f64, f64)>,
     /// 界面语言（"zh" / "en"），缺省按系统地区推断
     #[serde(default)]
     lang: Option<String>,
@@ -323,7 +326,10 @@ fn save_state(
     // 语言由托盘菜单维护（AppState 内存事实源），前端 save_state 不覆盖
     let lang = app.state::<AppState>().lang.lock().unwrap().clone();
     // 自动挂载图片开关由托盘菜单维护（读磁盘保留，前端 save_state 不覆盖）
-    let auto_mount_images = read_state(&app).auto_mount_images;
+    // 触发区域由选择器窗口维护，同样读磁盘保留
+    let disk = read_state(&app);
+    let auto_mount_images = disk.auto_mount_images;
+    let trigger_range = disk.trigger_range;
     write_state(
         &app,
         &Persisted {
@@ -331,6 +337,7 @@ fn save_state(
             size: Some(size),
             hide_entry_cards,
             auto_mount_images,
+            trigger_range,
             lang,
             notes,
             todos,
@@ -350,6 +357,81 @@ fn show_reminder_window(app: AppHandle) {
         let _ = win.show();
         let _ = win.set_always_on_top(true);
     }
+}
+
+// ---------- 触发区域选择器 ----------
+
+const PICKER_LABEL: &str = "trigger-picker";
+/// 选择器窗口高度（逻辑像素）：顶部框选条 + 下方按钮
+const PICKER_HEIGHT: f64 = 150.0;
+
+/// 打开「选择触发区域」窗口：铺满主显示器顶部，置顶、可交互。
+/// 打开期间暂停顶部触发（mousehook::set_picking），关闭时恢复
+fn open_trigger_picker(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window(PICKER_LABEL) {
+        let _ = w.show();
+        let _ = w.set_focus();
+        return;
+    }
+    mousehook::set_picking(true);
+    let builder = tauri::WebviewWindowBuilder::new(app, PICKER_LABEL, tauri::WebviewUrl::default())
+        .title("Trigger Area")
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .shadow(false)
+        .visible(false)
+        .focused(true);
+    match builder.build() {
+        Ok(win) => {
+            if let Ok(Some(mon)) = win.primary_monitor() {
+                let PhysicalSize { width, .. } = *mon.size();
+                let pos = mon.position();
+                let scale = mon.scale_factor();
+                let _ = win.set_size(PhysicalSize::new(width, (PICKER_HEIGHT * scale).round() as u32));
+                let _ = win.set_position(PhysicalPosition::new(pos.x, pos.y));
+            }
+            win.on_window_event(|e| {
+                if let tauri::WindowEvent::Destroyed = e {
+                    mousehook::set_picking(false);
+                }
+            });
+            let _ = win.show();
+            let _ = win.set_focus();
+        }
+        Err(e) => {
+            eprintln!("trigger picker: {e}");
+            mousehook::set_picking(false);
+        }
+    }
+}
+
+/// 选择器读取当前触发区域（比例区间）
+#[tauri::command]
+fn get_trigger_range() -> (f64, f64) {
+    mousehook::trigger_range()
+}
+
+/// 选择器确认：生效 + 持久化 + 关闭选择器
+#[tauri::command]
+fn set_trigger_range(app: AppHandle, start: f64, end: f64) {
+    let (a, b) = mousehook::normalize_range(start, end);
+    mousehook::set_trigger_range(a, b);
+    let mut p = read_state(&app);
+    p.trigger_range = if a <= 0.0 && b >= 1.0 { None } else { Some((a, b)) };
+    write_state(&app, &p);
+    close_trigger_picker(app);
+}
+
+/// 关闭选择器（取消 / 确认后）
+#[tauri::command]
+fn close_trigger_picker(app: AppHandle) {
+    if let Some(w) = app.get_webview_window(PICKER_LABEL) {
+        let _ = w.destroy();
+    }
+    mousehook::set_picking(false);
 }
 
 /// 默认程序打开。
@@ -791,7 +873,10 @@ pub fn run() {
             collapse_rope_keep_window,
             show_reminder_window,
             activate_app,
-            request_mac_permission
+            request_mac_permission,
+            get_trigger_range,
+            set_trigger_range,
+            close_trigger_picker
         ])
         .setup(|app| {
             // 恢复卡片大小
@@ -803,6 +888,10 @@ pub fn run() {
             *app.state::<AppState>().hide_entry_cards.lock().unwrap() = st.hide_entry_cards;
             // 恢复「自动挂载图片」开关（剪贴板监听，默认开启）
             clipboard::set_watch_enabled(st.auto_mount_images);
+            // 恢复触发区域（缺省全宽）
+            if let Some((a, b)) = st.trigger_range {
+                mousehook::set_trigger_range(a, b);
+            }
             // 恢复语言偏好；未持久化过则按系统地区推断（zh-* → zh，其它 → en）。
             // sys-locale 跨平台取首选语言，失败按英文
             let detected = sys_locale::get_locale()
@@ -859,6 +948,7 @@ struct TrayText {
     note_open: &'static str,
     hide_entry: &'static str,
     auto_mount: &'static str,
+    trigger_area: &'static str,
     language: &'static str,
     lang_zh: &'static str,
     lang_en: &'static str,
@@ -879,6 +969,7 @@ const TRAY_ZH: TrayText = TrayText {
     note_open: "打开笔记本",
     hide_entry: "隐藏入口卡片",
     auto_mount: "自动挂载图片",
+    trigger_area: "选择触发区域",
     language: "语言",
     lang_zh: "中文",
     lang_en: "English",
@@ -899,6 +990,7 @@ const TRAY_EN: TrayText = TrayText {
     note_open: "Open Notebook",
     hide_entry: "Hide entry card",
     auto_mount: "Auto mount images",
+    trigger_area: "Select trigger area",
     language: "Language",
     lang_zh: "中文",
     lang_en: "English",
@@ -928,6 +1020,7 @@ struct TrayItems {
     note_open: MenuItem<Wry>,
     hide_entry: CheckMenuItem<Wry>,
     auto_mount: CheckMenuItem<Wry>,
+    trigger_area: MenuItem<Wry>,
     help: MenuItem<Wry>,
     lang_menu: Submenu<Wry>,
     lang_zh: CheckMenuItem<Wry>,
@@ -950,6 +1043,7 @@ fn apply_tray_lang(app: &AppHandle, items: &TrayItems, lang: &str) {
     let _ = items.note_open.set_text(txt.note_open);
     let _ = items.hide_entry.set_text(txt.hide_entry);
     let _ = items.auto_mount.set_text(txt.auto_mount);
+    let _ = items.trigger_area.set_text(txt.trigger_area);
     let _ = items.help.set_text(txt.help);
     let _ = items.lang_menu.set_text(txt.language);
     let _ = items.lang_zh.set_text(txt.lang_zh);
@@ -1012,6 +1106,8 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         clipboard::watch_enabled(),
         None::<&str>,
     )?;
+    // 选择触发区域：打开顶部框选窗口，限定唤出绳子的屏幕 X 区间
+    let trigger_area = MenuItem::with_id(app, "trigger-area", txt.trigger_area, true, None::<&str>)?;
     // 待办入口：与便笺同款（新建待办 + 挂卡片 + 编辑窗）
     let todo_new = MenuItem::with_id(app, "todo-new", txt.todo_new, true, None::<&str>)?;
     // 倒计时入口：与待办同款（新建倒计时 + 挂卡片 + 编辑窗）
@@ -1027,7 +1123,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let menu = Menu::with_items(
         app,
         &[
-            &note_new, &todo_new, &countdown_new, &note_open, &hide_entry, &auto_mount, &sep,
+            &note_new, &todo_new, &countdown_new, &note_open, &hide_entry, &auto_mount, &trigger_area, &sep,
             &lang_menu, &help, &sep,
             &size_menu, &autostart, &sep, &quit,
         ],
@@ -1048,6 +1144,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         note_open: note_open.clone(),
         hide_entry: hide_entry.clone(),
         auto_mount: auto_mount.clone(),
+        trigger_area: trigger_area.clone(),
         help: help.clone(),
         lang_menu: lang_menu.clone(),
         lang_zh: lang_zh.clone(),
@@ -1113,6 +1210,9 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                     };
                     clipboard::set_watch_enabled(on);
                     let _ = auto_mount_h.set_checked(on);
+                }
+                "trigger-area" => {
+                    open_trigger_picker(app);
                 }
                 "help" => {
                     // 弹出使用说明：由前端渲染与卡片同款的弹窗

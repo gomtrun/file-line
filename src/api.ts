@@ -100,4 +100,9 @@ export const api = {
   makeThumb: (path: string, maxPx: number) =>
     invoke<ThumbInfo>("make_thumb", { path, maxPx }),
   requestMacPermission: () => invoke<boolean>("request_mac_permission"),
+  /** 触发区域（屏幕宽度比例区间 [start, end]，0~1） */
+  getTriggerRange: () => invoke<[number, number]>("get_trigger_range"),
+  setTriggerRange: (start: number, end: number) =>
+    invoke<void>("set_trigger_range", { start, end }),
+  closeTriggerPicker: () => invoke<void>("close_trigger_picker"),
 };

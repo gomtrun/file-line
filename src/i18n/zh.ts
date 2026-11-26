@@ -18,6 +18,7 @@ export default {
       openNotebook: "打开笔记本",
       hideEntryCards: "隐藏入口卡片",
       autoMountImages: "自动挂载图片",
+      triggerArea: "选择触发区域",
       language: "语言",
       zh: "中文",
       en: "English",
@@ -29,6 +30,13 @@ export default {
       autostart: "开机启动",
       quit: "退出",
       tooltip: "晾衣绳：双击显示/收起，右键菜单",
+    },
+    triggerPicker: {
+      hint: "在框内按住鼠标横向拖动，选择可唤出晾衣绳的区域；拖动两侧手柄可微调。Esc 取消",
+      cancel: "取消",
+      reset: "重置",
+      confirm: "确认",
+      full: "全屏宽度",
     },
     menu: {
       editNote: "编辑便笺",

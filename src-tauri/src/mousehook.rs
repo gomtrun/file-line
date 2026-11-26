@@ -117,6 +117,57 @@ fn tx_send(msg: Msg) {
     }
 }
 
+/// 触发区域（托盘「选择触发区域」）：屏幕宽度的比例区间 [start, end]（0~1），
+/// f64 位模式存储。仅限制顶部「悬停」唤出的 X 区间；拖拽内容（拖入文件）
+/// 不受此限制，始终按全屏宽度判定。默认 0~1（全宽）
+static TRIGGER_START: AtomicU64 = AtomicU64::new(0); // 0.0
+static TRIGGER_END: AtomicU64 = AtomicU64::new(0x3FF0_0000_0000_0000); // 1.0
+/// 正在选择触发区域：选择器窗口打开期间暂停顶部触发（避免框选时误唤出绳子）
+static PICKING: AtomicBool = AtomicBool::new(false);
+
+/// 设置触发区域（比例区间，自动钳位到 0~1 并保证 start <= end）
+pub fn set_trigger_range(start: f64, end: f64) {
+    let (a, b) = normalize_range(start, end);
+    TRIGGER_START.store(a.to_bits(), Ordering::SeqCst);
+    TRIGGER_END.store(b.to_bits(), Ordering::SeqCst);
+}
+
+pub fn trigger_range() -> (f64, f64) {
+    (
+        f64::from_bits(TRIGGER_START.load(Ordering::SeqCst)),
+        f64::from_bits(TRIGGER_END.load(Ordering::SeqCst)),
+    )
+}
+
+pub fn normalize_range(start: f64, end: f64) -> (f64, f64) {
+    let c = |v: f64| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+    let (a, b) = (c(start), c(end));
+    let (a, b) = if a <= b { (a, b) } else { (b, a) };
+    // 区间过窄（误点）视为全宽，避免绳子永远无法唤出
+    if b - a < 0.01 {
+        (0.0, 1.0)
+    } else {
+        (a, b)
+    }
+}
+
+pub fn set_picking(on: bool) {
+    PICKING.store(on, Ordering::SeqCst);
+}
+
+/// 光标逻辑 X 是否落在触发区域内（win_w = 屏幕逻辑宽度）；选择器打开期间一律不触发
+fn in_trigger_x(lx: f64, win_w: f64) -> bool {
+    if PICKING.load(Ordering::SeqCst) {
+        return false;
+    }
+    if win_w <= 0.0 {
+        return true;
+    }
+    let (a, b) = trigger_range();
+    let f = lx / win_w;
+    f >= a && f <= b
+}
+
 /// 上次转发给前端的条带内鼠标位置（节流：移动 ≥1 逻辑像素或进出条带才发）
 static LAST_MOUSE: Mutex<Option<(f64, f64)>> = Mutex::new(None);
 
@@ -375,7 +426,8 @@ fn start_windows(app: AppHandle) {
                             let (lx, ly) = (px / r.scale, py / r.scale);
                             let in_win = ly >= 0.0 && ly <= r.panel_h && lx >= 0.0 && lx <= r.win_w;
                             // 悬停触发区：主屏最顶端 2 物理像素内（停留 1s 唤出）
-                            let hover_zone = px >= 0.0 && py >= 0.0 && py <= 2.0 && px <= r.win_w * r.scale;
+                            let hover_zone = px >= 0.0 && py >= 0.0 && py <= 2.0 && px <= r.win_w * r.scale
+                                && in_trigger_x(lx, r.win_w);
                             // 拖拽触发区：顶部 20 逻辑像素内（探针判定用）
                             let edge_zone = ly >= 0.0 && ly <= 20.0 && lx >= 0.0 && lx <= r.win_w;
                             // 「拖入」手势：按下起点在顶部触发区之外（点击/拖动浏览器
@@ -858,7 +910,8 @@ fn start_macos_poll(app: AppHandle) {
                         // 悬停触发区：最顶端 2 逻辑像素内（停留 1s 唤出）；
                         // 拖拽触发区：顶部 20 逻辑像素内，拖入即唤出
                         let in_win = ly >= 0.0 && ly <= r.panel_h && lx >= 0.0 && lx <= r.win_w;
-                        let hover_zone = ly >= 0.0 && ly <= 2.0 && lx >= 0.0 && lx <= r.win_w;
+                        let hover_zone = ly >= 0.0 && ly <= 2.0 && lx >= 0.0 && lx <= r.win_w
+                    && in_trigger_x(lx, r.win_w);
                         let edge_zone = ly >= 0.0 && ly <= 20.0 && lx >= 0.0 && lx <= r.win_w;
                         // 「拖入」手势：按下起点在顶部触发区外且已实际拖动
                         // （与 Windows 一致：点击/拖动窗口标题栏、标签栏不算拖入）
@@ -1143,7 +1196,8 @@ extern "C" fn cg_tap_callback(
                 let in_win = ly >= 0.0 && ly <= r.panel_h && lx >= 0.0 && lx <= r.win_w;
                 // 悬停触发区：最顶端 2 逻辑像素内（停留 1s 唤出）；
                 // 拖拽触发区：顶部 20 逻辑像素内，拖入即唤出
-                let hover_zone = ly >= 0.0 && ly <= 2.0 && lx >= 0.0 && lx <= r.win_w;
+                let hover_zone = ly >= 0.0 && ly <= 2.0 && lx >= 0.0 && lx <= r.win_w
+                    && in_trigger_x(lx, r.win_w);
                 let edge_zone = ly >= 0.0 && ly <= 20.0 && lx >= 0.0 && lx <= r.win_w;
                 // 「拖入」手势：按下起点在顶部触发区外且已实际拖动
                 // （与 Windows 一致：点击/拖动窗口标题栏、标签栏不算拖入）
