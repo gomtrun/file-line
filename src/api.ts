@@ -61,6 +61,7 @@ export const api = {
       items: SavedItem[];
       size: string | null;
       hideEntryCards?: boolean;
+      hideCameraCard?: boolean;
       lang?: string | null;
       notes?: SavedNote[];
       todos?: SavedTodo[];
@@ -71,9 +72,17 @@ export const api = {
     notes: SavedNote[],
     todos: SavedTodo[],
     countdowns: SavedCountdown[],
-    hideEntryCards: boolean
+    hideEntryCards: boolean,
+    hideCameraCard: boolean
   ) =>
-    invoke<void>("save_state", { items, notes, todos, countdowns, hideEntryCards }),
+    invoke<void>("save_state", {
+      items,
+      notes,
+      todos,
+      countdowns,
+      hideEntryCards,
+      hideCameraCard,
+    }),
   openPath: (path: string) => invoke<void>("open_path", { path }),
   showInFolder: (path: string) => invoke<void>("show_in_folder", { path }),
   saveToFolder: (paths: string[], folder: string, notes: NoteFile[]) =>
@@ -105,4 +114,17 @@ export const api = {
   setTriggerRange: (start: number, end: number) =>
     invoke<void>("set_trigger_range", { start, end }),
   closeTriggerPicker: () => invoke<void>("close_trigger_picker"),
+  // ---------- 相机卡片：区域截图 ----------
+  /** 撤掉条带窗口 → 抓光标所在显示器 → 打开框选窗口 */
+  startScreenshot: () => invoke<void>("start_screenshot"),
+  /** 框选窗口取冻结帧（预览 JPEG 字节；编码失败时为 BMP） */
+  screenshotImage: () => invoke<ArrayBuffer>("screenshot_image"),
+  /** 确认框选（冻结帧原始像素坐标）：裁剪、叠加标注层（透明底 PNG 的 base64）存 PNG 并挂上绳子 */
+  screenshotConfirm: (x: number, y: number, w: number, h: number, annot?: string) =>
+    invoke<void>("screenshot_confirm", { x, y, w, h, annot }),
+  screenshotCancel: () => invoke<void>("screenshot_cancel"),
+  /** 显示截图窗口（macOS 先以全透明显示，见 screenshotReveal） */
+  screenshotShow: () => invoke<void>("screenshot_show"),
+  /** 新帧画好后恢复不透明（macOS；其它平台空操作） */
+  screenshotReveal: () => invoke<void>("screenshot_reveal"),
 };

@@ -43,43 +43,7 @@ export default function EntryCard({
   onCountdown,
 }: Props) {
   const { t } = useTranslation();
-  const rotRef = useRef<HTMLDivElement>(null);
-  const springRef = useRef<Spring | null>(null);
-
-  // 入场摆动 + 阵风 + 揭幕（与普通卡片同一节奏）
-  useEffect(() => {
-    const el = rotRef.current;
-    if (!el) return;
-    const spring = new Spring(
-      16,
-      (v) => {
-        el.style.transform = `rotate(${(tilt + v).toFixed(3)}deg)`;
-      },
-      46,
-      2.6
-    );
-    springRef.current = spring;
-    const t = window.setTimeout(() => spring.to(0), 30);
-    const onGust = (e: Event) => {
-      const d = (e as CustomEvent<number>).detail;
-      spring.nudge(d * (Math.random() > 0.5 ? 1 : -1));
-    };
-    window.addEventListener("gust", onGust);
-    let revealTimer = 0;
-    const onReveal = () => {
-      revealTimer = window.setTimeout(() => {
-        spring.nudge((28 + Math.random() * 14) * (Math.random() > 0.5 ? 1 : -1));
-      }, REVEAL_BASE);
-    };
-    window.addEventListener("rope-reveal", onReveal);
-    return () => {
-      window.clearTimeout(t);
-      window.clearTimeout(revealTimer);
-      window.removeEventListener("gust", onGust);
-      window.removeEventListener("rope-reveal", onReveal);
-      spring.destroy();
-    };
-  }, [tilt]);
+  const rotRef = useEntrySwing(tilt);
 
   const cw = entryCardWidth(size);
   const pinY = ropeY(x, width) - PIN_ABOVE;
@@ -139,4 +103,44 @@ export default function EntryCard({
       </div>
     </div>
   );
+}
+
+/** 入口类卡片（入口卡 / 相机卡）共用：入场摆动 + 阵风 + 揭幕，返回旋转层 ref */
+export function useEntrySwing(tilt: number) {
+  const rotRef = useRef<HTMLDivElement>(null);
+
+  // 入场摆动 + 阵风 + 揭幕（与普通卡片同一节奏）
+  useEffect(() => {
+    const el = rotRef.current;
+    if (!el) return;
+    const spring = new Spring(
+      16,
+      (v) => {
+        el.style.transform = `rotate(${(tilt + v).toFixed(3)}deg)`;
+      },
+      46,
+      2.6
+    );
+    const t = window.setTimeout(() => spring.to(0), 30);
+    const onGust = (e: Event) => {
+      const d = (e as CustomEvent<number>).detail;
+      spring.nudge(d * (Math.random() > 0.5 ? 1 : -1));
+    };
+    window.addEventListener("gust", onGust);
+    let revealTimer = 0;
+    const onReveal = () => {
+      revealTimer = window.setTimeout(() => {
+        spring.nudge((28 + Math.random() * 14) * (Math.random() > 0.5 ? 1 : -1));
+      }, REVEAL_BASE);
+    };
+    window.addEventListener("rope-reveal", onReveal);
+    return () => {
+      window.clearTimeout(t);
+      window.clearTimeout(revealTimer);
+      window.removeEventListener("gust", onGust);
+      window.removeEventListener("rope-reveal", onReveal);
+      spring.destroy();
+    };
+  }, [tilt]);
+  return rotRef;
 }

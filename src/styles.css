@@ -2578,3 +2578,273 @@ html[data-theme="dark"] .tp-btn:not(.primary) {
   border-color: rgba(255, 255, 255, 0.18);
   color: #eee;
 }
+
+/* ---------- 相机卡片（截图入口，与入口卡片同款木框，单格） ---------- */
+.camera-card .entry-img-btn {
+  flex: 1 1 100%;
+  /* 单格撑满入口卡两行格子的高度，卡片整体与入口卡同宽同高 */
+  height: var(--camera-cell-h);
+  box-sizing: border-box;
+  border-radius: 8px;
+  background: linear-gradient(-45deg, #fefefe 0%, #e9f3dc 100%);
+}
+.card-tile.entry .entry-mini img[src="/camera.png"] {
+  max-width: 80%;
+}
+
+/* ---------- 区域截图窗口（全屏冻结帧 + 拖拽框选） ---------- */
+.ss-root {
+  position: fixed;
+  inset: 0;
+  cursor: crosshair;
+  user-select: none;
+  overflow: hidden;
+}
+.ss-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.ss-mask {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.42);
+  pointer-events: none;
+}
+.ss-hint {
+  position: absolute;
+  top: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 16px;
+  border-radius: 10px;
+  font-size: 13px;
+  color: #fff;
+  background: rgba(20, 20, 24, 0.72);
+  pointer-events: none;
+}
+/* 选区：外圈超大阴影压暗选区以外，选区内保持原亮度 */
+.ss-sel {
+  position: absolute;
+  outline: 1.5px solid #8fd16a;
+  box-shadow: 0 0 0 99999px rgba(0, 0, 0, 0.42);
+  cursor: move;
+}
+.ss-root.dragging .ss-sel {
+  cursor: inherit;
+}
+.ss-size {
+  position: absolute;
+  left: 0;
+  top: -26px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+  color: #fff;
+  background: rgba(20, 20, 24, 0.72);
+  pointer-events: none;
+}
+.ss-handle {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  margin: -5px 0 0 -5px;
+  border-radius: 2px;
+  background: #fff;
+  border: 1.5px solid #6fb94a;
+}
+.ss-handle.nw { left: 0; top: 0; cursor: nwse-resize; }
+.ss-handle.n { left: 50%; top: 0; cursor: ns-resize; }
+.ss-handle.ne { left: 100%; top: 0; cursor: nesw-resize; }
+.ss-handle.e { left: 100%; top: 50%; cursor: ew-resize; }
+.ss-handle.se { left: 100%; top: 100%; cursor: nwse-resize; }
+.ss-handle.s { left: 50%; top: 100%; cursor: ns-resize; }
+.ss-handle.sw { left: 0; top: 100%; cursor: nesw-resize; }
+.ss-handle.w { left: 0; top: 50%; cursor: ew-resize; }
+/* 标注层：铺在选区上，事件由根节点接管 */
+.ss-annot {
+  position: absolute;
+  pointer-events: none;
+}
+/* 工具激活时选区内进入绘制模式，不再显示移动光标 */
+.ss-root.tooling .ss-sel,
+.ss-root.tooling.dragging .ss-sel {
+  cursor: crosshair;
+}
+/* 工具栏容器：主栏 + 下方属性面板，整体定位 */
+.ss-bar-wrap {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  width: max-content;
+  cursor: default;
+}
+.ss-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: max-content;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(24, 24, 28, 0.92);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  cursor: default;
+}
+.ss-sep {
+  flex: none;
+  width: 1px;
+  height: 18px;
+  margin: 0 3px;
+  background: rgba(255, 255, 255, 0.22);
+}
+.ss-tool {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: #f0f0f2;
+  cursor: pointer;
+}
+.ss-tool:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+.ss-tool.active {
+  background: rgba(99, 102, 241, 0.85);
+  border-color: rgba(255, 255, 255, 0.35);
+}
+.ss-tool:disabled {
+  opacity: 0.35;
+  cursor: default;
+  background: transparent;
+}
+.ss-tool svg {
+  display: block;
+}
+.ss-size-dot {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  cursor: pointer;
+}
+.ss-size-dot span {
+  display: block;
+  border-radius: 50%;
+  background: #f0f0f2;
+}
+.ss-size-dot svg {
+  color: #f0f0f2;
+}
+/* 文字字号下拉（12~128px 常用跨度） */
+.ss-font-select {
+  flex: none;
+  height: 24px;
+  margin-left: 2px;
+  padding: 0 2px 0 6px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #f0f0f2;
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  outline: none;
+}
+.ss-font-select option {
+  color: #222;
+  background: #fff;
+}
+.ss-size-dot:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+.ss-size-dot.active {
+  background: rgba(255, 255, 255, 0.22);
+}
+.ss-color {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 2px solid rgba(255, 255, 255, 0.4);
+  border-radius: 50%;
+  cursor: pointer;
+}
+.ss-color.active {
+  border-color: #fff;
+  box-shadow: 0 0 0 1.5px rgba(99, 102, 241, 0.9);
+}
+/* 悬停在已画标注上：可选中拖动 */
+.ss-root.over-shape .ss-sel,
+.ss-root.over-shape.tooling .ss-sel {
+  cursor: move;
+}
+.ss-root.texting .ss-sel {
+  cursor: text;
+}
+/* 单独选中的标注：虚线包围框 */
+.ss-pick {
+  position: absolute;
+  border: 1px dashed rgba(255, 255, 255, 0.95);
+  outline: 1px dashed rgba(0, 0, 0, 0.55);
+  outline-offset: -2px;
+  border-radius: 3px;
+  pointer-events: none;
+}
+/* 选中标注的缩放手柄（蓝色，区别于选区的绿色手柄） */
+.ss-shandle {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  margin: -6px 0 0 -6px;
+  border-radius: 2px;
+  background: #fff;
+  border: 1.5px solid #4dabf7;
+}
+.ss-shandle[data-shandle="nw"],
+.ss-shandle[data-shandle="se"] {
+  cursor: nwse-resize;
+}
+.ss-shandle[data-shandle="ne"],
+.ss-shandle[data-shandle="sw"] {
+  cursor: nesw-resize;
+}
+.ss-shandle[data-shandle="n"],
+.ss-shandle[data-shandle="s"] {
+  cursor: ns-resize;
+}
+.ss-shandle[data-shandle="e"],
+.ss-shandle[data-shandle="w"] {
+  cursor: ew-resize;
+}
+/* 文字输入框：与画布文字同字体同位置，透明背景 */
+.ss-text-edit {
+  position: absolute;
+  box-sizing: content-box;
+  margin: 0;
+  padding: 2px;
+  border: 1px dashed rgba(255, 255, 255, 0.85);
+  border-radius: 2px;
+  background: transparent;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  white-space: pre;
+  cursor: text;
+}

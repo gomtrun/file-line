@@ -51,7 +51,7 @@ export interface Item {
   id: string;
   path: string;
   name: string;
-  kind: "image" | "folder" | "file" | "note" | "entry" | "todo" | "countdown";
+  kind: "image" | "folder" | "file" | "note" | "entry" | "camera" | "todo" | "countdown";
   thumb?: ThumbInfo;
   tilt: number; // 固定随机倾斜（±2.5°）
   index: number; // 挂上顺序

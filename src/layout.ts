@@ -59,6 +59,7 @@ export function itemWidth(item: Item, size: SizeKey): number {
   if (item.kind === "todo") return todoCardWidth(size);
   if (item.kind === "countdown") return countdownCardWidth(size);
   if (item.kind === "entry") return entryCardWidth(size);
+  if (item.kind === "camera") return cameraCardWidth(size);
   if (item.kind === "image") return imageCardWidth(item, size);
   return cardWidth(size);
 }
@@ -115,6 +116,31 @@ export function entryImgHeight(size: SizeKey): number {
 export function entryCardHeight(size: SizeKey): number {
   const framePad = (8 + 5) * 2;
   return Math.round(entryImgHeight(size) * 2 + 8 + framePad);
+}
+
+// ---------- 相机卡片（截图入口） ----------
+// 与入口卡同款木框，卡面只有一格相机图。卡片宽高与入口卡完全一致
+// （并排挂在绳尾，大小统一）：单格撑满两行格子的高度（2×格高 + 行间距），
+// 相机图在格内居中，图高取 入口卡单图高 × 1.25 与格内可用宽度的较小值。
+// 相机素材宽高比 256 / 208；格内留白 6px×2 + 边框 1px×2，木框 8px×2
+const CAMERA_RATIO = 256 / 208;
+export function cameraCardWidth(size: SizeKey): number {
+  return entryCardWidth(size);
+}
+
+export function cameraCardHeight(size: SizeKey): number {
+  return entryCardHeight(size);
+}
+
+/** 相机单格高度 = 入口卡两行格子总高（格高 = 图高 + 留白 12 + 边框 2，行间距 2） */
+export function cameraCellHeight(size: SizeKey): number {
+  return Math.round((entryImgHeight(size) + 14) * 2 + 2);
+}
+
+export function cameraImgHeight(size: SizeKey): number {
+  const natural = entryImgHeight(size) * 1.25;
+  const byWidth = (cameraCardWidth(size) - 16 - 14) / CAMERA_RATIO;
+  return Math.round(Math.max(20, Math.min(natural, byWidth, cameraCellHeight(size) - 14)));
 }
 
 // ---------- 待办卡片 ----------

@@ -15,7 +15,7 @@ static SELF_SEQ: AtomicU32 = AtomicU32::new(0);
 
 /// 剪贴板监听总开关（托盘菜单「自动挂载图片」）：false 时 watcher
 /// 纯轮询空转，不读剪贴板内容。AtomicBool 免锁，watcher 线程热路径读取
-static WATCH_ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static WATCH_ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// 设置剪贴板监听开关（托盘菜单点击时由 lib.rs 调用）
 pub fn set_watch_enabled(on: bool) {
@@ -42,13 +42,18 @@ fn is_image_ext(p: &str) -> bool {
 
 /// 把剪贴板位图保存到应用 inbox 目录，返回绝对路径。
 fn save_inbox_png(app: &AppHandle, png: &[u8]) -> Option<String> {
+    save_inbox_png_named(app, png, "剪贴板")
+}
+
+/// 同 save_inbox_png，文件名前缀可指定（截图用「截图」）
+pub fn save_inbox_png_named(app: &AppHandle, png: &[u8], prefix: &str) -> Option<String> {
     let dir = app.path().app_data_dir().ok()?.join("inbox");
     std::fs::create_dir_all(&dir).ok()?;
     let stamp = chrono::Local::now().format("%Y-%m-%d %H.%M.%S");
-    let mut path = dir.join(format!("剪贴板 {}.png", stamp));
+    let mut path = dir.join(format!("{} {}.png", prefix, stamp));
     let mut n = 2;
     while path.exists() {
-        path = dir.join(format!("剪贴板 {} ({}).png", stamp, n));
+        path = dir.join(format!("{} {} ({}).png", prefix, stamp, n));
         n += 1;
     }
     std::fs::write(&path, png).ok()?;

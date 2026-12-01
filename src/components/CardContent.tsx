@@ -16,6 +16,16 @@ export default function CardContent({ item }: { item: Item }) {
       </div>
     );
   }
+  // 相机卡片（折叠堆叠里的预览）：一张相机小图
+  if (item.kind === "camera") {
+    return (
+      <div className="card-tile entry">
+        <div className="entry-mini">
+          <img src="/camera.png" alt={t("entry.camera")} draggable={false} />
+        </div>
+      </div>
+    );
+  }
   // 便笺卡片（折叠堆叠里的预览）
   if (item.kind === "note") {
     return (

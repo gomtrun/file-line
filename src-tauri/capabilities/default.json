@@ -2,7 +2,7 @@
   "$schema": "gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "主窗口能力",
-  "windows": ["main", "trigger-picker"],
+  "windows": ["main", "trigger-picker", "screenshot"],
   "permissions": [
     "core:default",
     "core:window:allow-set-ignore-cursor-events",

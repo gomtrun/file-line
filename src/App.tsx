@@ -14,6 +14,7 @@ import CountdownEditor from "./components/CountdownEditor";
 import CountdownCard from "./components/CountdownCard";
 import Notebook from "./components/Notebook";
 import EntryCard from "./components/EntryCard";
+import CameraCard from "./components/CameraCard";
 import OverflowFan from "./components/OverflowFan";
 import ContextMenu, { MenuState } from "./components/ContextMenu";
 import HelpDialog from "./components/HelpDialog";
@@ -29,6 +30,8 @@ import { api } from "./api";
 import type { NoteFile } from "./api";
 import {
   CARD_GAP,
+  cameraCardHeight,
+  cameraCardWidth,
   cardWidth,
   DOCK_MAX,
   entryCardHeight,
@@ -107,6 +110,17 @@ const entryItem: Item = {
   source: "clip",
 };
 
+// 相机卡片（截图入口）：同为绳尾虚拟卡片，排在入口卡片左侧
+const cameraItem: Item = {
+  id: "camera",
+  path: "",
+  name: "截图",
+  kind: "camera",
+  tilt: (Math.random() * 2 - 1) * 2.5,
+  index: ENTRY_INDEX - 1,
+  source: "clip",
+};
+
 /** 另存为的便笺文件名：正文（去首尾空格）前 10 字 + 下划线 + 序号 */
 function noteFileName(text: string, index: number): string {
   const head = text.trim().slice(0, 10);
@@ -133,6 +147,8 @@ export default function App() {
   const [size, setSize] = useState<SizeKey>("small");
   // 隐藏晾衣绳上的特殊入口卡片（便笺管理入口），托盘菜单勾选后生效并持久化
   const [hideEntry, setHideEntry] = useState(false);
+  // 隐藏相机卡片（截图入口），托盘菜单「隐藏相机卡片」，默认不隐藏
+  const [hideCamera, setHideCamera] = useState(false);
   const [revealed, setRevealed] = useState(false);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [helpOpen, setHelpOpen] = useState(false); // 使用说明弹窗（托盘菜单触发）
@@ -407,10 +423,10 @@ export default function App() {
     }
   }, [cancelHide]);
 
-  const showToast = useCallback((msg: string) => {
+  const showToast = useCallback((msg: string, ms = 2200) => {
     setToast(msg);
     window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 2200);
+    toastTimer.current = window.setTimeout(() => setToast(null), ms);
   }, []);
 
   // ---------- 待办提醒 ----------
@@ -531,6 +547,7 @@ export default function App() {
         }
         // 入口卡片隐藏开关（托盘菜单「隐藏入口卡片」）
         setHideEntry(!!st.hideEntryCards);
+        setHideCamera(!!st.hideCameraCard);
         // 语言：以 Rust 持久化/推断结果为准（托盘菜单与前端保持一致）
         if (st.lang === "zh" || st.lang === "en") {
           void i18next.changeLanguage(st.lang);
@@ -690,6 +707,19 @@ export default function App() {
       // i18next.t 按当前语言取文案：闭包里捕获的 tr 固定在挂载时的语言，切换后不会变
       showToast(on ? i18next.t("toast.entryHidden") : i18next.t("toast.entryShown"));
     });
+    // 托盘菜单「隐藏相机卡片」：同上
+    const unCam = listen<boolean>("hide-camera-card", (e) => {
+      const on = !!e.payload;
+      setHideCamera(on);
+      reveal();
+      showToast(on ? i18next.t("toast.cameraHidden") : i18next.t("toast.cameraShown"));
+    });
+    // 截图失败（如 macOS 未授予屏幕录制权限）：唤出绳子给出提示
+    const unShotFail = listen<string>("screenshot-failed", (e) => {
+      reveal();
+      if (e.payload === "permission") showToast(i18next.t("toast.shotNoPermission"), 6000);
+      else showToast(i18next.t("toast.shotFailed"));
+    });
     // 托盘菜单「语言 → 中文 / English」：切换前端 i18n 语言（持久化由 Rust 完成）
     const un15 = listen<string>("lang-changed", (e) => {
       const lang = e.payload === "zh" ? "zh" : "en";
@@ -828,6 +858,8 @@ export default function App() {
       un12.then((f) => f());
       un13.then((f) => f());
       un14.then((f) => f());
+      unCam.then((f) => f());
+      unShotFail.then((f) => f());
       un15.then((f) => f());
       un16.then((f) => f());
       window.removeEventListener("card-drag-start", onDragStart);
@@ -1494,10 +1526,11 @@ export default function App() {
         notes,
         todos,
         countdowns,
-        hideEntry
+        hideEntry,
+        hideCamera
       )
       .catch(console.error);
-  }, [items, notes, todos, countdowns, hideEntry]);
+  }, [items, notes, todos, countdowns, hideEntry, hideCamera]);
 
   // ---------- 菜单 ----------
   const openCardMenu = (e: React.MouseEvent, item: Item) => {
@@ -1740,7 +1773,12 @@ export default function App() {
   // ---------- 布局（滚轮像素级回看，scrollPx=0 时最新卡片靠右） ----------
   // 入口卡片常驻绳尾：与普通卡片共用同一套布局（可见数 / 滚动 / 折叠堆叠）。
   // 「隐藏入口卡片」勾选后从布局中摘除——不占容量、不渲染、不进命中区
-  const allItems = hideEntry ? items : [...items, entryItem];
+  // 「隐藏相机卡片」同理；相机卡片排在入口卡片左侧
+  const allItems = [
+    ...items,
+    ...(hideCamera ? [] : [cameraItem]),
+    ...(hideEntry ? [] : [entryItem]),
+  ];
   const capacity = visibleCapacity(allItems, width, size);
   const visCount = Math.min(allItems.length, capacity);
   const maxScroll = Math.max(0, allItems.length - visCount);
@@ -1860,6 +1898,17 @@ export default function App() {
       setNotebookOpen(true);
     },
     [bringToFront, stopEntryClick]
+  );
+
+  // 相机卡片：收起绳子（条带窗口由 Rust 立即撤掉，不入镜）后开始区域截图；
+  // 框选确认后截图经 clip-new 挂上绳子并唤出
+  const onCameraClick = useCallback(
+    (e: React.MouseEvent) => {
+      stopEntryClick(e);
+      hideNow();
+      api.startScreenshot().catch(console.error);
+    },
+    [hideNow, stopEntryClick]
   );
 
   // ---------- 滚轮：像素级平滑回看（凑满一格卡片才从折叠区出来） ----------
@@ -1995,6 +2044,8 @@ export default function App() {
       // 入口卡片：与便笺卡片同宽、同口径算命中区
       const entryW = entryCardWidth(size) * WIDE_DOCK_MAX + 16;
       const entryH = 26 + entryCardHeight(size) * WIDE_DOCK_MAX + 36;
+      const cameraW = cameraCardWidth(size) * WIDE_DOCK_MAX + 16;
+      const cameraH = 26 + cameraCardHeight(size) * WIDE_DOCK_MAX + 36;
       for (const v of visibleItems) {
         const cx = centers[v.i] - shiftPx;
         const y = ropeY(cx, width) - PIN_ABOVE;
@@ -2007,6 +2058,8 @@ export default function App() {
                 ? countdownW
                 : v.item.kind === "entry"
                   ? entryW
+                  : v.item.kind === "camera"
+                  ? cameraW
                   : // 图片卡：卡宽按图片宽高比变化（上限 2 倍），命中区跟实际宽度走
                     v.item.kind === "image"
                     ? Math.round(itemWidth(v.item, size) * DOCK_MAX + 16)
@@ -2020,6 +2073,8 @@ export default function App() {
                 ? countdownH
                 : v.item.kind === "entry"
                   ? entryH
+                  : v.item.kind === "camera"
+                  ? cameraH
                   : cardH;
         rects.push([cx - w / 2, y - 4, w, h]);
       }
@@ -2054,6 +2109,7 @@ export default function App() {
     dlgRects,
     reminderRect,
     hideEntry,
+    hideCamera,
   ]);
 
   // ---------- 卡片悬停放大 ----------
@@ -2121,7 +2177,7 @@ export default function App() {
     }));
     applyDock();
     applyHover(); // 布局变化 / 隐藏：悬停态同步重置
-  }, [items, width, size, scrollPx, revealed, hideEntry, applyDock, applyHover]);
+  }, [items, width, size, scrollPx, revealed, hideEntry, hideCamera, applyDock, applyHover]);
 
   useEffect(() => {
     const un = listen<[number, number] | null>("panel-mouse", (e) => {
@@ -2180,7 +2236,17 @@ export default function App() {
               )
             : slotX;
         // 便笺管理入口卡片：常驻绳尾，只响应点击（无右键 / 拖动 / 取下）
-        return item.kind === "entry" ? (
+        return item.kind === "camera" ? (
+          <CameraCard
+            key={item.id}
+            width={width}
+            size={size}
+            x={x}
+            tilt={item.tilt}
+            zIndex={entryZ}
+            onShot={onCameraClick}
+          />
+        ) : item.kind === "entry" ? (
           <EntryCard
             key={item.id}
             width={width}

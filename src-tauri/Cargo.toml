@@ -1,6 +1,6 @@
 [package]
 name = "file-line"
-version = "1.2.6"
+version = "1.2.7"
 description = "晾衣绳 — 屏幕顶部的晾衣绳挂件（Windows）"
 authors = ["you"]
 edition = "2021"
@@ -22,9 +22,12 @@ tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 image = "0.25"
+base64 = "0.22"
 chrono = "0.4"
 # 托盘语言菜单的初始默认语言：按系统地区推断（zh-* → zh，其它 → en）
 sys-locale = "0.3"
+xcap = "0.9"
+jpeg-encoder = { version = "0.7.1", features = ["simd"] }
 
 [target."cfg(windows)".dependencies]
 # filedrop / textdrag 里的 #[implement(...)] 宏展开引用 windows_core 路径，
@@ -59,3 +62,10 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cargo-cli
 
 [profile.dev]
 incremental = true
+
+# 截图链路上的像素密集型依赖在 debug 下也开优化（否则 JPEG 编码等慢一个数量级，
+# 开发时测不出真实的打开速度）；只影响这几个依赖的首次编译
+[profile.dev.package.jpeg-encoder]
+opt-level = 3
+[profile.dev.package.image]
+opt-level = 3
