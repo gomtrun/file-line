@@ -445,6 +445,20 @@ fn build_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
         .shadow(false)
         .visible(false)
         .focused(true);
+    // 创建即铺满（光标所在 / 主）显示器：不预设的话预热窗口是默认 800×600，
+    // 首次截图才在 present() 里放大。macOS 隐藏窗口里的 WKWebView 暂停布局，
+    // 放大后页面视口仍停在旧尺寸，首次截图只有顶部几百 px 可框选
+    let built = match cursor_monitor(app) {
+        Some(mon) => {
+            let k = mon.scale_factor().max(0.1);
+            let PhysicalSize { width, height } = *mon.size();
+            let pos = mon.position();
+            built
+                .inner_size(width as f64 / k, height as f64 / k)
+                .position(pos.x as f64 / k, pos.y as f64 / k)
+        }
+        None => built,
+    };
     // macOS：应用未激活时首次点击不被吞掉（直接开始框选）
     #[cfg(target_os = "macos")]
     let built = built.accept_first_mouse(true);

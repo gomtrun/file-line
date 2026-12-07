@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import WindowDialog, { type Rect } from "./WindowDialog";
+import ImageEditor from "./ImageEditor";
 
 /**
  * 便笺编辑弹窗：窗口样式，顶部左侧固定标题「便笺」（不可编辑），
@@ -25,16 +26,6 @@ export default function NoteEditor({
 }) {
   const { t } = useTranslation();
   const [text, setText] = useState(initial);
-  const areaRef = useRef<HTMLTextAreaElement>(null);
-
-  useEffect(() => {
-    const el = areaRef.current;
-    if (!el) return;
-    el.focus();
-    // 光标落到末尾（编辑已有便笺时方便续写）
-    const n = el.value.length;
-    el.setSelectionRange(n, n);
-  }, []);
 
   const submit = () => {
     onSubmit(text);
@@ -44,7 +35,8 @@ export default function NoteEditor({
     <WindowDialog
       id="note-editor"
       title={t("ed.note")}
-      width={520}
+      width={640}
+      resizable
       onRect={onRect}
       onClose={() => onClose(text)}
       bodyClassName="note-editor-body"
@@ -70,13 +62,12 @@ export default function NoteEditor({
         </button>
       }
     >
-      <textarea
-        ref={areaRef}
+      <ImageEditor
+        autoFocus
         className="note-input"
         value={text}
         placeholder={t("ed.ph")}
-        spellCheck={false}
-        onChange={(e) => setText(e.target.value)}
+        onChange={setText}
         onKeyDown={(e) => {
           // 输入框内的按键不冒泡到面板（避免误触发窗口级快捷键）
           e.stopPropagation();

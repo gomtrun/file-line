@@ -141,6 +141,13 @@ export default {
       saveCountdown: "保存倒计时",
       saveHint: "保存（Ctrl/⌘ + Enter）",
       ph: "写点什么…",
+      image: "图片",
+      viewImage: "查看",
+      deleteImage: "删除",
+      viewerTitle: "查看图片",
+      viewerDone: "完成",
+      zoomIn: "放大（Ctrl + 滚轮）",
+      zoomOut: "缩小（Ctrl + 滚轮）",
     },
     tf: {
       title: "标题",

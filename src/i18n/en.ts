@@ -141,6 +141,13 @@ export default {
       saveCountdown: "Save countdown",
       saveHint: "Save (Ctrl/⌘ + Enter)",
       ph: "Write something…",
+      image: "image",
+      viewImage: "View",
+      deleteImage: "Delete",
+      viewerTitle: "View image",
+      viewerDone: "Done",
+      zoomIn: "Zoom in (Ctrl + wheel)",
+      zoomOut: "Zoom out (Ctrl + wheel)",
     },
     tf: {
       title: "Title",

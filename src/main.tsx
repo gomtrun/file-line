@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import App from "./App";
 import TriggerPicker from "./components/TriggerPicker";
 import ScreenshotOverlay from "./components/ScreenshotOverlay";
+import ImageViewer from "./components/ImageViewer";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { applyTheme, mediaTheme } from "./theme";
@@ -19,6 +20,7 @@ initI18n();
 const label = getCurrentWindow().label;
 const isPicker = label === "trigger-picker";
 const isShot = label === "screenshot";
+const isViewer = label === "image-viewer"; // 正文图片查看窗口
 
 // 临时诊断：截图窗口的异常写入后端日志（排查完删除）
 if (isShot) {
@@ -31,6 +33,14 @@ if (isShot) {
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    {isPicker ? <TriggerPicker /> : isShot ? <ScreenshotOverlay /> : <App />}
+    {isPicker ? (
+      <TriggerPicker />
+    ) : isShot ? (
+      <ScreenshotOverlay />
+    ) : isViewer ? (
+      <ImageViewer />
+    ) : (
+      <App />
+    )}
   </React.StrictMode>,
 );

@@ -3,6 +3,9 @@ import { confirm } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
 import i18next from "i18next";
 import WindowDialog, { type Rect } from "./WindowDialog";
+import ImageEditor from "./ImageEditor";
+import RichText from "./RichText";
+import { stripImages } from "../inlineImages";
 import type { Note, Todo, Countdown, TrashEntry } from "../types";
 import TodoFields, { todoDraftOf } from "./TodoFields";
 import CountdownFields, {
@@ -37,7 +40,7 @@ function countdownStamp(c: Countdown): string {
 
 /** 列表预览：取首个非空行，最多 24 字 */
 function preview(text: string): string {
-  const line = (text || "").split(/\r?\n/).find((l) => l.trim().length > 0);
+  const line = stripImages(text || "", `[${i18next.t("ed.image")}]`).split(/\r?\n/).find((l) => l.trim().length > 0);
   const s = (line ?? "").trim();
   if (!s) return i18next.t("common.noContent");
   return s.length > 24 ? s.slice(0, 24) + "…" : s;
@@ -893,11 +896,15 @@ export default function Notebook({
                     : ""}
                 </div>
                 <div className="nb-ro-body">
-                  {trashCurrent.kind === "note"
-                    ? trashCurrent.note.text || t("common.noContent")
-                    : trashCurrent.kind === "todo"
-                      ? trashCurrent.todo.text || t("common.noContent")
-                      : trashCurrent.countdown.text || t("common.noContent")}
+                  {(() => {
+                    const body =
+                      trashCurrent.kind === "note"
+                        ? trashCurrent.note.text
+                        : trashCurrent.kind === "todo"
+                          ? trashCurrent.todo.text
+                          : trashCurrent.countdown.text;
+                    return body ? <RichText text={body} /> : t("common.noContent");
+                  })()}
                 </div>
               </div>
             ) : (
@@ -925,14 +932,14 @@ export default function Notebook({
                 />
               </div>
             ) : (
-              <textarea
+              <ImageEditor
+                key={current.note.id}
                 className="nb-text nb-edit"
                 value={value}
                 placeholder={t("nb.ph")}
-                spellCheck={false}
-                onChange={(e) => {
-                  setDraft(e.target.value);
-                  onEdit(current.note.id, e.target.value);
+                onChange={(v) => {
+                  setDraft(v);
+                  onEdit(current.note.id, v);
                 }}
                 onBlur={() => onEditEnd(current.note.id)}
                 onKeyDown={(e) => e.stopPropagation()}

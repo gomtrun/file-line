@@ -15,6 +15,8 @@ import { api } from "../api";
 import { startDrag } from "@crabnebula/tauri-plugin-drag";
 import { isReordering } from "../reorderGuard";
 import type { Item, Todo } from "../types";
+import RichText from "./RichText";
+import { hasImages, stripImages } from "../inlineImages";
 
 // macOS：tauri-plugin-drag 支持把任意数据（public.utf8-plain-text）拖给别的 App；
 // Windows 该能力是空实现，改走 Rust 的 OLE DoDragDrop（CF_UNICODETEXT）。
@@ -37,7 +39,7 @@ function dragImage(title: string, text: string): string {
     g.fillText((title || i18next.t("common.todo")).slice(0, 16), 12, 24);
     g.font = "12px -apple-system, 'Segoe UI', sans-serif";
     const flat: string[] = [];
-    for (const line of (text || "").split(/\r?\n/)) {
+    for (const line of stripImages(text || "", `[${i18next.t("ed.image")}]`).split(/\r?\n/)) {
       for (let i = 0; i < line.length; i += 17) flat.push(line.slice(i, i + 17));
       if (flat.length > 5) break;
     }
@@ -237,7 +239,9 @@ export default function TodoCard({
           >
             <div className="todo-text">
               <div className="todo-title">{title || t("common.noTitle")}</div>
-              <div className="todo-body">{text || t("common.noContent")}</div>
+              <div className={"todo-body" + (hasImages(text) ? " has-img" : "")}>
+                {text ? <RichText text={text} /> : t("common.noContent")}
+              </div>
             </div>
             {/* 悬浮：打勾（完成）在取消按钮旁边，绿色 icon */}
             <button

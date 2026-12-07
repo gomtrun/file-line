@@ -32,7 +32,8 @@ export default function CountdownEditor({
     <WindowDialog
       id="countdown-editor"
       title={t("ed.countdown")}
-      width={480}
+      width={560}
+      resizable
       onRect={onRect}
       onClose={() => onClose(draft)}
       bodyClassName="todo-editor-body"
@@ -59,6 +60,7 @@ export default function CountdownEditor({
       }
     >
       <div
+        className="wdlg-fill"
         onKeyDown={(e) => {
           // 输入框内的按键不冒泡到面板（避免误触发窗口级快捷键）
           e.stopPropagation();

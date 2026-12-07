@@ -1,5 +1,6 @@
 import i18next from "i18next";
 import type { Item } from "../types";
+import { stripImages } from "../inlineImages";
 
 // 卡片内容：图片 / 文件夹 / 文件。PeggedCard 与折叠堆叠（OverflowFan）共用，
 // 保证两种场景下的卡片视觉完全一致。
@@ -31,7 +32,7 @@ export default function CardContent({ item }: { item: Item }) {
     return (
       <div className="card-tile note">
         <div className={"note-mini" + (item.text ? "" : " empty")}>
-          {item.text || t("common.emptyNote")}
+          {stripImages(item.text ?? "", `[${t("ed.image")}]`) || t("common.emptyNote")}
         </div>
       </div>
     );

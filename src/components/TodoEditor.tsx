@@ -33,7 +33,8 @@ export default function TodoEditor({
     <WindowDialog
       id="todo-editor"
       title={t("ed.todo")}
-      width={480}
+      width={560}
+      resizable
       onRect={onRect}
       onClose={() => onClose(draft)}
       bodyClassName="todo-editor-body"
@@ -60,6 +61,7 @@ export default function TodoEditor({
       }
     >
       <div
+        className="wdlg-fill"
         onKeyDown={(e) => {
           // 输入框内的按键不冒泡到面板（避免误触发窗口级快捷键）
           e.stopPropagation();

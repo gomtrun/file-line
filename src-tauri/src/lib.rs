@@ -444,6 +444,89 @@ fn open_path(path: String) -> Result<(), String> {
     open_with_shell(&path)
 }
 
+// ---------- 正文内联图片查看窗口 ----------
+const VIEWER_LABEL: &str = "image-viewer";
+/// 查看窗口底部留白与四周留白（逻辑像素；标注工具栏悬浮在图片上，不另占高度）
+const VIEWER_BAR: f64 = 12.0;
+const VIEWER_PAD: f64 = 12.0;
+
+/// 查看窗口当前展示的图片：data URL + 打开方给的 token（编辑完成后据此回填到正文里的那张图）
+#[derive(serde::Serialize, Clone)]
+struct ViewerImage {
+    src: String,
+    token: String,
+}
+static VIEWER_IMAGE: Mutex<Option<ViewerImage>> = Mutex::new(None);
+
+/// 打开（或复用）独立的大窗口查看 / 标注正文内联图片。
+/// w / h 为图片原始像素尺寸（逻辑像素口径），窗口按其大小适配，最大占屏幕 85%。
+/// 必须是 async：Windows 上同步命令里创建窗口会死锁（wry#583），表现为点了没反应。
+#[tauri::command]
+async fn open_image_viewer(
+    app: AppHandle,
+    data_url: String,
+    w: f64,
+    h: f64,
+    title: String,
+    token: String,
+) -> Result<(), String> {
+    let img = ViewerImage { src: data_url, token };
+    *VIEWER_IMAGE.lock().unwrap() = Some(img.clone());
+    if let Some(win) = app.get_webview_window(VIEWER_LABEL) {
+        let _ = win.emit("viewer-image", img);
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        return Ok(());
+    }
+    // 以主窗口所在显示器为准（多屏时在当前屏弹出）
+    let mon = app
+        .get_webview_window("main")
+        .and_then(|m| m.current_monitor().ok().flatten())
+        .or_else(|| app.primary_monitor().ok().flatten());
+    let (iw, ih) = (w.max(1.0), h.max(1.0));
+    let (min_w, min_h) = (600.0, 360.0);
+    let builder = tauri::WebviewWindowBuilder::new(&app, VIEWER_LABEL, tauri::WebviewUrl::default())
+        .title(title)
+        .always_on_top(true) // 编辑期间主窗口是置顶的全屏透明层，不置顶会被压在底下
+        .resizable(true)
+        .maximizable(true)
+        .min_inner_size(min_w, min_h)
+        .visible(false)
+        .focused(true);
+    let builder = if let Some(mon) = &mon {
+        let scale = mon.scale_factor();
+        let mw = mon.size().width as f64 / scale;
+        let mh = mon.size().height as f64 / scale;
+        // 窗口默认偏大：宽高都在屏幕的 60% ~ 85% 之间。
+        // 图片在前端按宽度适配（最宽 = 窗口宽度，小图不放大），超出高度可滚动，
+        // 这里按「宽度适配后的高度」定窗口高度
+        let ww = (iw + VIEWER_PAD * 2.0).clamp((mw * 0.6).max(min_w), (mw * 0.85).max(min_w));
+        let k = ((ww - VIEWER_PAD * 2.0) / iw).min(1.0);
+        let wh = (ih * k + VIEWER_PAD + VIEWER_BAR).clamp((mh * 0.6).max(min_h), (mh * 0.85).max(min_h));
+        let x = mon.position().x as f64 / scale + (mw - ww) / 2.0;
+        let y = mon.position().y as f64 / scale + (mh - wh) / 2.0;
+        builder.inner_size(ww, wh).position(x, y)
+    } else {
+        builder
+            .inner_size((iw + VIEWER_PAD * 2.0).clamp(1000.0, 1400.0), (ih + VIEWER_PAD + VIEWER_BAR).clamp(700.0, 900.0))
+            .center()
+    };
+    let win = builder.build().map_err(|e| format!("打开查看窗口失败：{e}"))?;
+    win.on_window_event(|e| {
+        if let tauri::WindowEvent::Destroyed = e {
+            *VIEWER_IMAGE.lock().unwrap() = None;
+        }
+    });
+    Ok(())
+}
+
+/// 查看窗口载入后取当前图片
+#[tauri::command]
+fn viewer_image() -> Option<ViewerImage> {
+    VIEWER_IMAGE.lock().unwrap().clone()
+}
+
 /// 在文件管理器中定位文件。文件夹则直接打开。
 #[tauri::command]
 fn show_in_folder(path: String) -> Result<(), String> {
@@ -863,6 +946,8 @@ pub fn run() {
             get_state,
             save_state,
             open_path,
+            open_image_viewer,
+            viewer_image,
             show_in_folder,
             save_to_folder,
             copy_to_clipboard,

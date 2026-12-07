@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import type { Todo } from "../types";
 import DateTimeField from "./DateTimeField";
+import ImageEditor from "./ImageEditor";
 
 /** 待办编辑草稿（创建 / 编辑弹窗与笔记本右侧面板共用） */
 export interface TodoDraft {
@@ -65,12 +66,11 @@ export default function TodoFields({
       </div>
       <div className="todo-fld">
         <span className="todo-lbl">{t("tf.content")}</span>
-        <textarea
+        <ImageEditor
           className="todo-input todo-ta"
           value={value.text}
           placeholder={t("tf.contentPh")}
-          spellCheck={false}
-          onChange={(e) => set({ text: e.target.value })}
+          onChange={(text) => set({ text })}
           onKeyDown={(e) => e.stopPropagation()}
         />
       </div>

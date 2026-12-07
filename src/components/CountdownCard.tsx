@@ -12,6 +12,8 @@ import {
 } from "../layout";
 import { formatRemaining } from "./CountdownFields";
 import type { Item, Countdown } from "../types";
+import RichText from "./RichText";
+import { hasImages } from "../inlineImages";
 
 interface Props {
   item: Item;
@@ -149,7 +151,9 @@ export default function CountdownCard({
           >
             <div className="todo-text">
               <div className="todo-title">{countdown.title || t("common.noTitle")}</div>
-              <div className="todo-body">{countdown.text || t("common.noContent")}</div>
+              <div className={"todo-body" + (hasImages(countdown.text) ? " has-img" : "")}>
+                {countdown.text ? <RichText text={countdown.text} /> : t("common.noContent")}
+              </div>
               <div className="countdown-bar">
                 <svg
                   viewBox="0 0 1024 1024"

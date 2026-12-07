@@ -15,6 +15,8 @@ import { api } from "../api";
 import { startDrag } from "@crabnebula/tauri-plugin-drag";
 import { isReordering } from "../reorderGuard";
 import type { Item } from "../types";
+import RichText from "./RichText";
+import { hasImages, stripImages } from "../inlineImages";
 
 // macOS：tauri-plugin-drag 支持把任意数据（public.utf8-plain-text）拖给别的 App；
 // Windows 该能力是空实现，改走 Rust 的 OLE DoDragDrop（CF_UNICODETEXT）。
@@ -34,7 +36,8 @@ function dragImage(text: string): string {
     g.fillRect(0, 0, c.width, c.height);
     g.fillStyle = "#4a3f12";
     g.font = "14px -apple-system, 'Segoe UI', sans-serif";
-    const src = (text || i18next.t("common.emptyNote")).split(/\r?\n/);
+    const plain = stripImages(text, `[${i18next.t("ed.image")}]`);
+    const src = (plain || i18next.t("common.emptyNote")).split(/\r?\n/);
     const flat: string[] = [];
     for (const line of src) {
       for (let i = 0; i < line.length; i += 14) flat.push(line.slice(i, i + 14));
@@ -241,8 +244,8 @@ export default function NoteCard({
             onPointerUp={onPointerUp}
             onContextMenu={(e) => onContextMenu(e, item)}
           >
-            <div className={"note-text" + (text ? "" : " empty")}>
-              {text || t("common.emptyNote")}
+            <div className={"note-text" + (text ? "" : " empty") + (hasImages(text) ? " has-img" : "")}>
+              {text ? <RichText text={text} /> : t("common.emptyNote")}
             </div>
             <button
               className="card-x"

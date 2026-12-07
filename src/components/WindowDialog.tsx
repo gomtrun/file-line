@@ -26,6 +26,25 @@ interface Props {
   /** 点击弹窗外部关闭（便笺编辑器关掉，避免误触丢内容） */
   closeOnOutside?: boolean;
   bodyClassName?: string;
+  /** 允许拖拽四个角缩放；尺寸按 id 记在 localStorage */
+  resizable?: boolean;
+}
+
+type Corner = "tl" | "tr" | "bl" | "br";
+const MIN_W = 360;
+const MIN_H = 260;
+const sizeKey = (id: string) => `wdlg-size:${id}`;
+
+function loadSize(id: string): { w: number; h: number } | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(sizeKey(id)) || "null");
+    if (v && isFinite(v.w) && isFinite(v.h) && v.w >= MIN_W && v.h >= MIN_H) {
+      return { w: v.w, h: v.h };
+    }
+  } catch {
+    /* 损坏的记录忽略 */
+  }
+  return null;
 }
 
 /**
@@ -46,10 +65,27 @@ export default function WindowDialog({
   children,
   closeOnOutside,
   bodyClassName,
+  resizable,
 }: Props) {
   const { t } = useTranslation();
+  // 尺寸：h = null 表示高度随内容；缩放过（或有记录）后固定宽高
+  const [size, setSize] = useState<{ w: number; h: number | null }>(() => {
+    const saved = resizable ? loadSize(id) : null;
+    return saved ?? { w: width, h: null };
+  });
+  // 正在拖拽的角（拖拽中保持该角图标可见）
+  const [resizing, setResizing] = useState<Corner | null>(null);
+  const resizeRef = useRef<{
+    corner: Corner;
+    sx: number;
+    sy: number;
+    x0: number;
+    y0: number;
+    w0: number;
+    h0: number;
+  } | null>(null);
   const [pos, setPos] = useState(() => ({
-    x: Math.max(8, Math.round((window.innerWidth - width) / 2)),
+    x: Math.max(8, Math.round((window.innerWidth - size.w) / 2)),
     y: 80,
   }));
   const dragRef = useRef<{ sx: number; sy: number; ox: number; oy: number } | null>(
@@ -71,10 +107,11 @@ export default function WindowDialog({
 
   // 位置变化后上报矩形（挂载 / 居中校正）
   useEffect(() => {
+    // 缩放中也实时上报：弹窗变大后光标可能落在旧命中区外，不上报会被判为穿透
     if (dragRef.current) return;
     report();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pos]);
+  }, [pos, size]);
 
   // 卸载：撤销本弹窗的命中区（多个弹窗可同时打开，各自上报各自的矩形）
   useEffect(() => {
@@ -91,8 +128,9 @@ export default function WindowDialog({
       const h = card?.offsetHeight ?? 0;
       if (!h) return;
       const viewH = useScreen ? window.screen.height : window.innerHeight;
+      const w = card?.offsetWidth || width;
       setPos({
-        x: Math.max(8, Math.round((window.innerWidth - width) / 2)),
+        x: Math.max(8, Math.round((window.innerWidth - w) / 2)),
         y: Math.max(8, Math.round((viewH - h) / 2)),
       });
     };
@@ -150,12 +188,102 @@ export default function WindowDialog({
     report();
   };
 
+  // ---------- 角落缩放 ----------
+  const onResizeDown = (corner: Corner) => (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const card = document.getElementById(id);
+    if (!card) return;
+    const r = card.getBoundingClientRect();
+    resizeRef.current = {
+      corner,
+      sx: e.clientX,
+      sy: e.clientY,
+      x0: r.left,
+      y0: r.top,
+      w0: r.width,
+      h0: r.height,
+    };
+    movedRef.current = true; // 用户摆弄过，窗口 resize 时不再自动居中
+    setResizing(corner);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      /* 指针已失效 */
+    }
+  };
+  const onResizeMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = resizeRef.current;
+    if (!d) return;
+    const dx = e.clientX - d.sx;
+    const dy = e.clientY - d.sy;
+    const left = d.corner === "tl" || d.corner === "bl"; // 左侧两角：右边缘固定
+    const top = d.corner === "tl" || d.corner === "tr"; // 上侧两角：下边缘固定
+    // 宽：左角往左拖变宽，右角往右拖变宽；钳到最小值与可视区内
+    const maxW = left ? d.x0 + d.w0 - 8 : window.innerWidth - d.x0 - 8;
+    const maxH = top ? d.y0 + d.h0 - 4 : window.innerHeight - d.y0 - 8;
+    const w = Math.round(Math.max(MIN_W, Math.min(maxW, left ? d.w0 - dx : d.w0 + dx)));
+    const h = Math.round(Math.max(MIN_H, Math.min(maxH, top ? d.h0 - dy : d.h0 + dy)));
+    setSize({ w, h });
+    setPos({
+      x: left ? d.x0 + d.w0 - w : d.x0,
+      y: top ? d.y0 + d.h0 - h : d.y0,
+    });
+  };
+  const onResizeUp = () => {
+    if (!resizeRef.current) return;
+    resizeRef.current = null;
+    setResizing(null);
+    report();
+    setSize((s) => {
+      if (s.h != null) {
+        try {
+          localStorage.setItem(sizeKey(id), JSON.stringify({ w: s.w, h: s.h }));
+        } catch {
+          /* 存不下就算了 */
+        }
+      }
+      return s;
+    });
+  };
+  // 双击角落：恢复默认尺寸（高度随内容）
+  const onResizeReset = () => {
+    try {
+      localStorage.removeItem(sizeKey(id));
+    } catch {
+      /* ignore */
+    }
+    setSize({ w: width, h: null });
+  };
+
+  const handle = (corner: Corner) => (
+    <div
+      key={corner}
+      className={"wdlg-resize " + corner + (resizing === corner ? " active" : "")}
+      onPointerDown={onResizeDown(corner)}
+      onPointerMove={onResizeMove}
+      onPointerUp={onResizeUp}
+      onPointerCancel={onResizeUp}
+      onDoubleClick={onResizeReset}
+    />
+  );
+
   return (
     <div className="wdlg-wrap" style={{ zIndex: BASE_Z + (z ?? 0) }}>
       <div
-        className="card wdlg-card"
+        className={
+          "card wdlg-card" +
+          (size.h != null ? " sized" : "") +
+          (resizing ? " resizing" : "")
+        }
         id={id}
-        style={{ left: pos.x, top: pos.y, width }}
+        style={{
+          left: pos.x,
+          top: pos.y,
+          width: size.w,
+          ...(size.h != null ? { height: size.h } : {}),
+        }}
         // 按下即置顶（多个弹窗各占一个层级，点谁谁在上面）
         onPointerDownCapture={() => onFocus?.()}
       >
@@ -187,6 +315,14 @@ export default function WindowDialog({
             {children}
           </div>
         </div>
+        {resizable && (
+          <>
+            {handle("tl")}
+            {handle("tr")}
+            {handle("bl")}
+            {handle("br")}
+          </>
+        )}
       </div>
     </div>
   );

@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 import i18next from "i18next";
 import type { Countdown } from "../types";
 import DateTimeField from "./DateTimeField";
+import ImageEditor from "./ImageEditor";
 
 /** 倒计时编辑草稿（创建 / 编辑弹窗与笔记本右侧面板共用） */
 export interface CountdownDraft {
@@ -70,12 +71,11 @@ export default function CountdownFields({
       </div>
       <div className="todo-fld">
         <span className="todo-lbl">{t("cf.content")}</span>
-        <textarea
+        <ImageEditor
           className="todo-input todo-ta"
           value={value.text}
           placeholder={t("cf.contentPh")}
-          spellCheck={false}
-          onChange={(e) => set({ text: e.target.value })}
+          onChange={(text) => set({ text })}
           onKeyDown={(e) => e.stopPropagation()}
         />
       </div>

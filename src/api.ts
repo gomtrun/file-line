@@ -84,6 +84,10 @@ export const api = {
       hideCameraCard,
     }),
   openPath: (path: string) => invoke<void>("open_path", { path }),
+  /** 正文内联图片：在独立大窗口中查看 / 标注（w / h 为图片原始尺寸，用于适配窗口大小；token 用于回填编辑结果） */
+  openImageViewer: (dataUrl: string, w: number, h: number, title: string, token: string) =>
+    invoke<void>("open_image_viewer", { dataUrl, w, h, title, token }),
+  viewerImage: () => invoke<{ src: string; token: string } | null>("viewer_image"),
   showInFolder: (path: string) => invoke<void>("show_in_folder", { path }),
   saveToFolder: (paths: string[], folder: string, notes: NoteFile[]) =>
     invoke<string>("save_to_folder", { paths, folder, notes }),

@@ -969,6 +969,11 @@ html[data-theme="dark"] .note-card {
   overflow-wrap: anywhere;
   overflow: hidden;
 }
+/* 含图片：图片高度不定，按行数截断不再适用，改为底部渐隐提示还有内容 */
+.note-text.has-img {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
+}
 /* 横线层：只画每行文字下方，顶部（第一行之上）留白不画线。
    首行行盒底部在 padding-top 5 + 18 = 23px，线落在其上方 1px（22px 起），
    故伪元素自 18px 开始（18 + 瓦片内偏移 4 = 22），之后每 18px 一条 */
@@ -1048,6 +1053,11 @@ html[data-theme="dark"] .todo-card {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 4;
   line-clamp: 4;
+}
+.todo-body.has-img {
+  display: block;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 12px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 12px), transparent);
 }
 /* 已完成：置灰 + 删除线 */
 .todo-card.done .todo-text {
@@ -1429,7 +1439,7 @@ html[data-theme="dark"] .card-tile.entry {
 .note-input {
   display: block;
   width: 100%;
-  height: 240px;
+  height: 360px;
   padding: 10px 12px;
   border-radius: 10px;
   border: 1px solid rgba(120, 96, 30, 0.3);
@@ -1827,7 +1837,7 @@ html[data-theme="dark"] .nb-empty {
   box-shadow: 0 0 0 3px rgba(168, 124, 16, 0.16);
 }
 .todo-ta {
-  height: 96px;
+  height: 140px;
   resize: none;
   line-height: 1.6;
 }
@@ -2847,4 +2857,253 @@ html[data-theme="dark"] .tp-btn:not(.primary) {
   overflow: hidden;
   white-space: pre;
   cursor: text;
+}
+
+/* ---------- 正文内联图片（卡片 / 编辑框预览 / 回收站） ---------- */
+.rt-img {
+  display: block;
+  box-sizing: border-box;
+  width: 100%; /* 默认铺满内容区宽度 */
+  max-width: 100%;
+  height: auto;
+  margin: 3px 0;
+  border-radius: 6px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
+  pointer-events: none; /* 卡片上单击编辑 / 拖出仍由卡片处理 */
+}
+
+/* ---------- 所见即所得正文输入框（contenteditable：文字 + 内联图片） ---------- */
+.rt-editor {
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: left;
+  cursor: text;
+  -webkit-user-select: text;
+  user-select: text;
+  outline: none;
+}
+.rt-editor.is-empty::before {
+  content: attr(data-placeholder);
+  color: #aaa;
+  pointer-events: none;
+}
+.rt-editor .rt-img {
+  pointer-events: auto;
+  cursor: default;
+}
+/* 单击选中的图片：描边高亮，Delete / Backspace 删除 */
+.rt-editor .rt-img.is-selected {
+  outline: 2px solid #4a90e2;
+  outline-offset: 1px;
+}
+.rt-editor .rt-img::selection {
+  background: transparent;
+}
+/* 选中图片的拖拽锚点：覆盖在图片上（fixed，portal 到弹窗面板），四角等比、四边单向 */
+.rt-img-box {
+  position: fixed;
+  z-index: 2990;
+  pointer-events: none;
+}
+.rt-img-handle {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  margin: -5px 0 0 -5px;
+  border-radius: 2px;
+  background: #fff;
+  border: 1.5px solid #4a90e2;
+  box-sizing: border-box;
+  pointer-events: auto;
+  touch-action: none;
+}
+.rt-img-handle.nw { left: 0; top: 0; cursor: nwse-resize; }
+.rt-img-handle.n { left: 50%; top: 0; cursor: ns-resize; }
+.rt-img-handle.ne { left: 100%; top: 0; cursor: nesw-resize; }
+.rt-img-handle.e { left: 100%; top: 50%; cursor: ew-resize; }
+.rt-img-handle.se { left: 100%; top: 100%; cursor: nwse-resize; }
+.rt-img-handle.s { left: 50%; top: 100%; cursor: ns-resize; }
+.rt-img-handle.sw { left: 0; top: 100%; cursor: nesw-resize; }
+.rt-img-handle.w { left: 0; top: 50%; cursor: ew-resize; }
+.rt-img-box.resizing .rt-img-handle {
+  opacity: 0.6;
+}
+html[data-theme="dark"] .rt-editor.is-empty::before {
+  color: #777;
+}
+
+/* ---------- 编辑弹窗四角缩放（右上角热区缩小，避开关闭按钮） ---------- */
+.wdlg-resize {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  z-index: 10;
+  touch-action: none;
+}
+.wdlg-resize::after {
+  content: "";
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  border: 0 solid rgba(120, 96, 30, 0.5);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+/* 默认隐藏，鼠标靠近（进入角落热区）或正在拖拽该角时才显示 */
+.wdlg-resize:hover::after,
+.wdlg-resize.active::after {
+  opacity: 1;
+}
+.wdlg-resize.tl {
+  left: 0;
+  top: 0;
+  cursor: nwse-resize;
+}
+.wdlg-resize.tl::after {
+  left: 6px;
+  top: 6px;
+  border-top-width: 2px;
+  border-left-width: 2px;
+  border-top-left-radius: 4px;
+}
+/* 右上角：关闭按钮距右 12px / 距上 9px，热区缩到 10px 只占最角落，不挡按钮 */
+.wdlg-resize.tr {
+  right: 0;
+  top: 0;
+  width: 10px;
+  height: 10px;
+  cursor: nesw-resize;
+}
+.wdlg-resize.tr::after {
+  right: 3px;
+  top: 3px;
+  border-top-width: 2px;
+  border-right-width: 2px;
+  border-top-right-radius: 4px;
+}
+.wdlg-resize.bl {
+  left: 0;
+  bottom: 0;
+  cursor: nesw-resize;
+}
+.wdlg-resize.bl::after {
+  left: 6px;
+  bottom: 6px;
+  border-bottom-width: 2px;
+  border-left-width: 2px;
+  border-bottom-left-radius: 4px;
+}
+.wdlg-resize.br {
+  right: 0;
+  bottom: 0;
+  cursor: nwse-resize;
+}
+.wdlg-resize.br::after {
+  right: 6px;
+  bottom: 6px;
+  border-bottom-width: 2px;
+  border-right-width: 2px;
+  border-bottom-right-radius: 4px;
+}
+html[data-theme="dark"] .wdlg-resize::after {
+  border-color: rgba(255, 255, 255, 0.55);
+}
+.wdlg-card.resizing {
+  user-select: none;
+}
+
+/* 拖拽缩放过（有固定高度）后：内容区撑满弹窗，正文输入框吃掉剩余高度 */
+.wdlg-card.sized {
+  display: flex;
+  flex-direction: column;
+  /* 覆盖 .card 的居中：否则纵向 flex 下内容层按内容宽度收缩居中，不随弹窗变宽 */
+  align-items: stretch;
+  justify-content: flex-start;
+}
+.wdlg-card.sized .wdlg-inner {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.wdlg-card.sized .wdlg-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.wdlg-card.sized .wdlg-fill,
+.wdlg-card.sized .wdlg-fill > .todo-form,
+.wdlg-card.sized .todo-fld:has(> .rt-editor) {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* 正文编辑区本身不能是 flex（文字 / 图片要按普通文档流排），只作为 flex 子项吃满高度 */
+.wdlg-card.sized .rt-editor.note-input,
+.wdlg-card.sized .rt-editor.todo-ta {
+  flex: 1;
+  height: auto;
+  min-height: 60px;
+}
+
+/* ---------- 正文图片查看 / 标注窗口（独立窗口 image-viewer） ---------- */
+.iv-root {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: #f3f3f3;
+  cursor: default;
+  user-select: none;
+}
+html[data-theme="dark"] .iv-root {
+  background: #1f1f22;
+}
+/* 图片 + 标注层：按标注坐标系尺寸排版，整体 scale 适配窗口 */
+.iv-stage {
+  position: absolute;
+  transform-origin: 0 0;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
+}
+.iv-img,
+.iv-annot {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.iv-root.tooling .iv-stage {
+  cursor: crosshair;
+}
+.iv-root.texting .iv-stage {
+  cursor: text;
+}
+.iv-root.over-shape .iv-stage {
+  cursor: move;
+}
+/* 浅色背景上白色虚线看不清：输入框补一圈深色虚线 */
+.iv-root .ss-text-edit {
+  outline: 1px dashed rgba(0, 0, 0, 0.5);
+  outline-offset: 0;
+}
+.iv-root.panning-ready,
+.iv-root.panning-ready .iv-stage {
+  cursor: grab;
+}
+.iv-root.panning,
+.iv-root.panning .iv-stage {
+  cursor: grabbing;
+}
+/* 工具栏：悬浮在图片上，底部居中；属性面板在主栏上方弹出（主栏位置不动） */
+.iv-bar {
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  flex-direction: column-reverse;
+  align-items: center;
+  z-index: 10;
 }
