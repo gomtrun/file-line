@@ -60,6 +60,24 @@ function loadSize(id: string): { w: number; h: number } | null {
  */
 const BASE_Z = 1250;
 
+/**
+ * 同类弹窗多开时错开摆放：每个弹窗挂载时占一个最小的空闲槽位（按 sizeId 分组），
+ * 位置按槽位向右下偏移，卸载时归还槽位。用槽位而不是碰撞检测，窗口 resize 重新居中时也稳定
+ */
+const CASCADE = 28;
+const slots = new Map<string, Set<number>>();
+function takeSlot(key: string): number {
+  let used = slots.get(key);
+  if (!used) slots.set(key, (used = new Set()));
+  let i = 0;
+  while (used.has(i)) i++;
+  used.add(i);
+  return i;
+}
+function releaseSlot(key: string, i: number) {
+  slots.get(key)?.delete(i);
+}
+
 export default function WindowDialog({
   id,
   title,
@@ -135,22 +153,33 @@ export default function WindowDialog({
   // 居中：挂载时窗口可能还是顶部条带（全屏化异步完成），先按 screen 估算，
   // window resize（全屏化完成）后按实际窗口尺寸精算
   useEffect(() => {
+    const slot = takeSlot(sid);
     const center = (useScreen: boolean) => {
       if (movedRef.current) return;
       const card = document.getElementById(id);
       const h = card?.offsetHeight ?? 0;
       if (!h) return;
       const viewH = useScreen ? window.screen.height : window.innerHeight;
+      const viewW = window.innerWidth;
       const w = card?.offsetWidth || width;
+      const x0 = Math.max(8, Math.round((viewW - w) / 2));
+      const y0 = Math.max(8, Math.round((viewH - h) / 2));
+      // 同类弹窗按槽位向右下错开；超出可视区就在可用范围内回绕
+      const off = slot * CASCADE;
+      const roomX = Math.max(0, viewW - w - 8 - x0);
+      const roomY = Math.max(0, viewH - h - 8 - y0);
       setPos({
-        x: Math.max(8, Math.round((window.innerWidth - w) / 2)) + extraRef.current,
-        y: Math.max(8, Math.round((viewH - h) / 2)),
+        x: x0 + (roomX > 0 ? off % (roomX + 1) : 0) + extraRef.current,
+        y: y0 + (roomY > 0 ? off % (roomY + 1) : 0),
       });
     };
     center(true);
     const onResize = () => center(false);
     window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      releaseSlot(sid, slot);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
