@@ -288,6 +288,10 @@ export default function App() {
     []
   );
   const loadedRef = useRef(false); // 初始状态读完前不回写，避免覆盖持久化数据
+  // 初始化已开始：开发模式下 StrictMode 双跑 effect、热更新（Fast Refresh）也会重跑 effect，
+  // 而初始化是把落盘卡片「追加」到绳上——重跑一次就多挂一份并被回写持久化，越积越多。
+  // ref 在这两种重跑间保留，据此只初始化一次；组件真正重新挂载（状态清空）时 ref 也重置，照常载入
+  const initStartedRef = useRef(false);
   const [width, setWidth] = useState(window.innerWidth);
   const [dragHover, setDragHover] = useState(false); // 外部拖拽悬停在可放置区（绳子彩色流动反馈）
   const [scrollPx, setScrollPx] = useState(0); // 滚轮回看偏移 px（0 = 最新卡片靠右）
@@ -554,6 +558,8 @@ export default function App() {
 
   // ---------- 初始化 ----------
   useEffect(() => {
+    if (initStartedRef.current) return;
+    initStartedRef.current = true;
     (async () => {
       try {
         const st = await api.getState();
@@ -2312,12 +2318,17 @@ export default function App() {
       const r = el.getBoundingClientRect();
       return mx >= r.left && mx <= r.right && my >= r.top && my <= r.bottom;
     };
+    // 入口卡片的气泡是圆形，外接矩形彼此重叠（且矩形四角超出圆）：按矩形判定会在圆缝里
+    // 误亮、同时亮两个，与原生 :hover（按圆角 + transform 命中）对不上。这里用
+    // elementFromPoint 做与 :hover 同口径的命中，只取最上层的一个气泡
+    const topEl = mx != null && my != null ? document.elementFromPoint(mx, my) : null;
+    const entryBtn = topEl?.closest<HTMLElement>(".entry-img-btn") ?? null;
     for (const s of slotsRef.current) {
       const card = s.el.querySelector<HTMLElement>(".card");
       if (card) card.classList.toggle("hook-hover", hit(card));
-      // 入口卡片：四个气泡各自判定（移入哪张放大哪张）
+      // 入口卡片：移入哪个气泡放大哪个
       s.el.querySelectorAll<HTMLElement>(".entry-img-btn").forEach((btn) => {
-        btn.classList.toggle("hook-hover", hit(btn));
+        btn.classList.toggle("hook-hover", btn === entryBtn);
       });
     }
   }, []);

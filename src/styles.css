@@ -1163,9 +1163,11 @@ html[data-theme="dark"] .todo-card {
 .book .entry-bubble img {
   width: 66%;
 }
-/* 悬停（:hook-hover 为穿透态补位，App.applyHover 按钩子坐标挂到 .entry-img-btn 上；
-   位移 / 缩放只作用在内层气泡，外层命中矩形不动，判定稳定） */
-.entry-img-btn:is(:hover, .hook-hover) .entry-bubble {
+/* 悬停只认 .hook-hover（App.applyHover 按原生钩子坐标挂到 .entry-img-btn 上，聚焦与否都在更新），
+   不用原生 :hover：应用未激活时 WebKit 的 :hover 不可靠（窗口在穿透 / 截获间切换，
+   移出后仍残留），与 .hook-hover 并存会同时亮两个、推开方向错乱。
+   位移 / 缩放只作用在内层气泡，外层命中区不动，判定稳定 */
+.entry-img-btn.hook-hover .entry-bubble {
   transform: scale(1.08);
   box-shadow:
     0 3px 8px rgba(70, 42, 18, 0.26),
@@ -1174,29 +1176,29 @@ html[data-theme="dark"] .todo-card {
   transition-delay: 0s;
 }
 /* 右侧小圆悬停时放大更明显 */
-.entry-img-btn:not(.shot):is(:hover, .hook-hover) .entry-bubble {
+.entry-img-btn:not(.shot).hook-hover .entry-bubble {
   transform: scale(1.16);
 }
 /* 其余气泡：收小、淡一点，并沿圆心连线被推离当前气泡 */
-.entry-cluster:has(> :is(:hover, .hook-hover)) > .entry-img-btn:not(:hover, .hook-hover) .entry-bubble {
+.entry-cluster:has(> .hook-hover) > .entry-img-btn:not(.hook-hover) .entry-bubble {
   transform: var(--push, translate(0, 0)) scale(0.92);
   opacity: 0.8;
   transition-delay: 0s;
 }
 /* 悬停相机：三个小圆沿径向被推开 */
-.entry-cluster:has(> .shot:is(:hover, .hook-hover)) > .note .entry-bubble { --push: translate(2px, -1.8px); }
-.entry-cluster:has(> .shot:is(:hover, .hook-hover)) > .book .entry-bubble { --push: translate(2.5px, 0); }
-.entry-cluster:has(> .shot:is(:hover, .hook-hover)) > .help .entry-bubble { --push: translate(2px, 1.8px); }
+.entry-cluster:has(> .shot.hook-hover) > .note .entry-bubble { --push: translate(2px, -1.8px); }
+.entry-cluster:has(> .shot.hook-hover) > .book .entry-bubble { --push: translate(2.5px, 0); }
+.entry-cluster:has(> .shot.hook-hover) > .help .entry-bubble { --push: translate(2px, 1.8px); }
 /* 悬停小圆：相机退向反方向，相邻小圆沿弧线被推开 */
-.entry-cluster:has(> .note:is(:hover, .hook-hover)) > .shot .entry-bubble { --push: translate(-1.6px, 1.4px); }
-.entry-cluster:has(> .note:is(:hover, .hook-hover)) > .book .entry-bubble { --push: translate(0.9px, 2.3px); }
-.entry-cluster:has(> .note:is(:hover, .hook-hover)) > .help .entry-bubble { --push: translate(0, 2.5px); }
-.entry-cluster:has(> .book:is(:hover, .hook-hover)) > .shot .entry-bubble { --push: translate(-2.2px, 0); }
-.entry-cluster:has(> .book:is(:hover, .hook-hover)) > .note .entry-bubble { --push: translate(-0.9px, -2.3px); }
-.entry-cluster:has(> .book:is(:hover, .hook-hover)) > .help .entry-bubble { --push: translate(-0.9px, 2.3px); }
-.entry-cluster:has(> .help:is(:hover, .hook-hover)) > .shot .entry-bubble { --push: translate(-1.6px, -1.4px); }
-.entry-cluster:has(> .help:is(:hover, .hook-hover)) > .book .entry-bubble { --push: translate(0.9px, -2.3px); }
-.entry-cluster:has(> .help:is(:hover, .hook-hover)) > .note .entry-bubble { --push: translate(0, -2.5px); }
+.entry-cluster:has(> .note.hook-hover) > .shot .entry-bubble { --push: translate(-1.6px, 1.4px); }
+.entry-cluster:has(> .note.hook-hover) > .book .entry-bubble { --push: translate(0.9px, 2.3px); }
+.entry-cluster:has(> .note.hook-hover) > .help .entry-bubble { --push: translate(0, 2.5px); }
+.entry-cluster:has(> .book.hook-hover) > .shot .entry-bubble { --push: translate(-2.2px, 0); }
+.entry-cluster:has(> .book.hook-hover) > .note .entry-bubble { --push: translate(-0.9px, -2.3px); }
+.entry-cluster:has(> .book.hook-hover) > .help .entry-bubble { --push: translate(-0.9px, 2.3px); }
+.entry-cluster:has(> .help.hook-hover) > .shot .entry-bubble { --push: translate(-1.6px, -1.4px); }
+.entry-cluster:has(> .help.hook-hover) > .book .entry-bubble { --push: translate(0.9px, -2.3px); }
+.entry-cluster:has(> .help.hook-hover) > .note .entry-bubble { --push: translate(0, -2.5px); }
 /* 按下：轻压 */
 .entry-img-btn:active .entry-bubble {
   transform: scale(1);

@@ -6,7 +6,7 @@ import type { CSSProperties } from "react";
 // （`![图片](data:image/webp;base64,...)`），随便笺 / 待办 / 倒计时一起持久化。
 // 正文其余部分仍是纯文本，只有这种图片标记会被渲染成图片。
 
-const DATA_URL_RE = /data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g;
+export const DATA_URL_RE = /data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g;
 /** 图片标记：![说明](data URL) */
 const IMAGE_MARK_RE = /!\[([^\]\n]*)\]\((data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+)\)/g;
 

@@ -1043,6 +1043,18 @@ pub fn run() {
             screenshot::screenshot_log
         ])
         .setup(|app| {
+            // macOS 显示窗口时会把贴顶的窗口挤到菜单栏下方：跟踪主窗口实际位置，
+            // 供鼠标钩子把屏幕坐标换算成窗口内坐标（见 mousehook::set_window_offset）
+            #[cfg(target_os = "macos")]
+            if let Some(win) = app.get_webview_window("main") {
+                let w2 = win.clone();
+                win.on_window_event(move |e| {
+                    if let tauri::WindowEvent::Moved(p) = e {
+                        let scale = w2.scale_factor().unwrap_or(1.0);
+                        mousehook::set_window_offset(p.x as f64 / scale, p.y as f64 / scale);
+                    }
+                });
+            }
             // 恢复卡片大小
             let st = read_state(app.handle());
             if let Some(s) = &st.size {

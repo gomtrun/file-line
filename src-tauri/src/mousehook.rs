@@ -815,6 +815,31 @@ unsafe extern "system" fn hook_proc(
 // macOS：NSEvent 轮询（mouseLocation / pressedMouseButtons）
 // ======================================================================
 
+/// 主窗口左上角的屏幕逻辑坐标（f64 bits）。macOS 显示窗口时会把贴顶的窗口挤到菜单栏下方
+/// （刘海屏约 33pt），而钩子拿到的是屏幕坐标：与前端上报的页面坐标（命中区、面板高度、
+/// 悬停 / Dock 用的鼠标位置）比较前必须减去这个偏移，否则判定整体偏下一个菜单栏高度。
+/// 顶部唤出触发区（最顶端 2px / 20px）本来就按屏幕边缘算，仍用屏幕坐标。
+#[cfg(target_os = "macos")]
+static WIN_OFF_X: AtomicU64 = AtomicU64::new(0);
+#[cfg(target_os = "macos")]
+static WIN_OFF_Y: AtomicU64 = AtomicU64::new(0);
+
+/// 记录主窗口左上角位置（逻辑坐标），窗口移动时由 lib.rs 更新。
+#[cfg(target_os = "macos")]
+pub fn set_window_offset(x: f64, y: f64) {
+    WIN_OFF_X.store(x.to_bits(), Ordering::SeqCst);
+    WIN_OFF_Y.store(y.to_bits(), Ordering::SeqCst);
+}
+
+/// 屏幕逻辑坐标 → 主窗口内（页面）坐标。
+#[cfg(target_os = "macos")]
+fn to_win(x: f64, y: f64) -> (f64, f64) {
+    (
+        x - f64::from_bits(WIN_OFF_X.load(Ordering::SeqCst)),
+        y - f64::from_bits(WIN_OFF_Y.load(Ordering::SeqCst)),
+    )
+}
+
 #[cfg(target_os = "macos")]
 static APP: OnceLock<AppHandle> = OnceLock::new();
 #[cfg(target_os = "macos")]
@@ -849,7 +874,8 @@ fn start_macos_capture_fallback() {
             if !TAP_ACTIVE.load(Ordering::SeqCst) {
                 break;
             }
-            let (lx, ly) = mouse_pos_logical();
+            let (sx, sy) = mouse_pos_logical();
+            let (lx, ly) = to_win(sx, sy);
             let lbutton = pressed_left_button();
             let (in_win, hit) = {
                 let guard = REGIONS.lock().unwrap();
@@ -886,7 +912,9 @@ fn start_macos_poll(app: AppHandle) {
 
             // macOS 全局坐标原点在「主屏左下角、y 向上」，这里翻转为与窗口一致的
             // 「左上角、y 向下」逻辑坐标（Core Graphics 点，已含 Retina 缩放）。
+            // lx/ly：屏幕坐标（顶部触发区、拖拽起点）；wx/wy：窗口内坐标（与前端页面坐标比较）
             let (lx, ly) = mouse_pos_logical();
+            let (wx, wy) = to_win(lx, ly);
             let lbutton = pressed_left_button();
 
             // 按下起点跟踪（沿检测；tap 版由事件级记录，两者共用同一状态）
@@ -909,7 +937,7 @@ fn start_macos_poll(app: AppHandle) {
                         // macOS 光标坐标已是逻辑点，无需除以 scale。
                         // 悬停触发区：最顶端 2 逻辑像素内（停留 1s 唤出）；
                         // 拖拽触发区：顶部 20 逻辑像素内，拖入即唤出
-                        let in_win = ly >= 0.0 && ly <= r.panel_h && lx >= 0.0 && lx <= r.win_w;
+                        let in_win = wy >= 0.0 && wy <= r.panel_h && wx >= 0.0 && wx <= r.win_w;
                         let hover_zone = ly >= 0.0 && ly <= 2.0 && lx >= 0.0 && lx <= r.win_w
                     && in_trigger_x(lx, r.win_w);
                         let edge_zone = ly >= 0.0 && ly <= 20.0 && lx >= 0.0 && lx <= r.win_w;
@@ -978,7 +1006,7 @@ fn start_macos_poll(app: AppHandle) {
                 let guard = REGIONS.lock().unwrap();
                 guard
                     .as_ref()
-                    .map(|r| r.rects.iter().any(|rc| in_rect(lx, ly, rc)))
+                    .map(|r| r.rects.iter().any(|rc| in_rect(wx, wy, rc)))
                     .unwrap_or(false)
             };
             // 精细穿透（与 CGEventTap 分支对齐）：只拦截卡片命中区 / 覆盖层 / 面板内按住
@@ -1002,7 +1030,7 @@ fn start_macos_poll(app: AppHandle) {
 
             // Dock 放大联动：面板显示时光标在条带内 → 转发逻辑坐标；离开 → None
             let mouse_pos = if REVEALED.load(Ordering::SeqCst) && in_win {
-                Some((lx, ly))
+                Some((wx, wy))
             } else {
                 None
             };
@@ -1169,7 +1197,9 @@ extern "C" fn cg_tap_callback(
     use cg_consts::*;
     unsafe {
     let pt = CGEventGetLocation(event);
+    // lx/ly：屏幕坐标（顶部触发区、拖拽起点）；wx/wy：窗口内坐标（与前端页面坐标比较）
     let (lx, ly) = (pt.x, pt.y);
+    let (wx, wy) = to_win(lx, ly);
     let lbutton = (CGEventGetIntegerValueField(event, BUTTON_STATE) & 1) != 0;
 
     // 按下起点跟踪：事件级精确记录（LEFT_DOWN/LEFT_UP），
@@ -1193,7 +1223,7 @@ extern "C" fn cg_tap_callback(
         let guard = REGIONS.lock().unwrap();
         match guard.as_ref() {
             Some(r) => {
-                let in_win = ly >= 0.0 && ly <= r.panel_h && lx >= 0.0 && lx <= r.win_w;
+                let in_win = wy >= 0.0 && wy <= r.panel_h && wx >= 0.0 && wx <= r.win_w;
                 // 悬停触发区：最顶端 2 逻辑像素内（停留 1s 唤出）；
                 // 拖拽触发区：顶部 20 逻辑像素内，拖入即唤出
                 let hover_zone = ly >= 0.0 && ly <= 2.0 && lx >= 0.0 && lx <= r.win_w
@@ -1209,7 +1239,7 @@ extern "C" fn cg_tap_callback(
                         sy > 20.0 && moved >= DRAG_MOVE_PX
                     })
                     .unwrap_or(false);
-                let hit = r.rects.iter().any(|rc| in_rect(lx, ly, rc));
+                let hit = r.rects.iter().any(|rc| in_rect(wx, wy, rc));
                 (
                     in_win,
                     hover_zone,
@@ -1282,7 +1312,7 @@ extern "C" fn cg_tap_callback(
 
     // Dock 放大联动
     let mouse_pos = if revealed && in_win {
-        Some((lx, ly))
+        Some((wx, wy))
     } else {
         None
     };
