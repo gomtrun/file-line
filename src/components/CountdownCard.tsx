@@ -11,6 +11,7 @@ import {
   SizeKey,
 } from "../layout";
 import { formatRemaining } from "./CountdownFields";
+import { handleSelectClick, useIsSelected } from "../selection";
 import type { Item, Countdown } from "../types";
 import RichText from "./RichText";
 import { hasImages } from "../inlineImages";
@@ -47,7 +48,6 @@ export default function CountdownCard({
 }: Props) {
   const { t } = useTranslation();
   const rotRef = useRef<HTMLDivElement>(null);
-  const clickTimer = useRef<number>(0);
   const lastClickT = useRef(0);
   const [now, setNow] = useState(() => Date.now());
 
@@ -92,17 +92,23 @@ export default function CountdownCard({
     };
   }, [item.tilt]);
 
+  const selected = useIsSelected(item.id);
+
   const onPointerUp = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
+    // Ctrl / ⌘ + 单击：切换多选
+    if (handleSelectClick(e, item.id)) {
+      lastClickT.current = 0;
+      return;
+    }
     const nowT = performance.now();
-    // 双击：编辑（右键菜单同入口）
+    // 单击即打开编辑窗；双击的第二击不重复触发（弹窗已由第一击打开 / 置顶）
     if (nowT - lastClickT.current < 300) {
       lastClickT.current = 0;
-      window.clearTimeout(clickTimer.current);
-      onEdit(item);
       return;
     }
     lastClickT.current = nowT;
+    onEdit(item);
   };
 
   const cw = countdownCardWidth(size);
@@ -115,6 +121,7 @@ export default function CountdownCard({
     <div
       className={
         "pegged-slot countdown-slot" +
+        (selected ? " selected" : "") +
         (falling ? " falling" : "") +
         (reorder ? " reordering" : "")
       }

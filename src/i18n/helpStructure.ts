@@ -3,6 +3,7 @@ export interface HelpSection {
   rows: [string, string][]; // [key, valueKey]
 }
 
+// 三栏行数尽量相近（避免出现滚动条）
 export const HELP_COL1: HelpSection[] = [
   {
     titleKey: "help.summon",
@@ -17,7 +18,8 @@ export const HELP_COL1: HelpSection[] = [
     titleKey: "help.hang",
     rows: [
       ["help.hang.drag", "help.hang.dragV"],
-      ["help.hang.clip", "help.hang.clipV"],
+      ["help.hang.shot", "help.hang.shotV"],
+      ["help.hang.note", "help.hang.noteV"],
     ],
   },
   {
@@ -35,43 +37,50 @@ export const HELP_COL2: HelpSection[] = [
     rows: [
       ["help.cardOps.click", "help.cardOps.clickV"],
       ["help.cardOps.dbl", "help.cardOps.dblV"],
+      ["help.cardOps.multi", "help.cardOps.multiV"],
       ["help.cardOps.pin", "help.cardOps.pinV"],
       ["help.cardOps.out", "help.cardOps.outV"],
-      ["help.cardOps.entry", "help.cardOps.entryV"],
       ["help.cardOps.ctx", "help.cardOps.ctxV"],
       ["help.cardOps.x", "help.cardOps.xV"],
     ],
   },
   {
-    titleKey: "help.countdown",
+    titleKey: "help.entry",
     rows: [
-      ["help.countdown.dbl", "help.countdown.dblV"],
-      ["help.countdown.bar", "help.countdown.barV"],
-      ["help.countdown.tab", "help.countdown.tabV"],
+      ["help.entry.note", "help.entry.noteV"],
+      ["help.entry.shot", "help.entry.shotV"],
+      ["help.entry.notebook", "help.entry.notebookV"],
+      ["help.entry.help", "help.entry.helpV"],
     ],
   },
 ];
 
 export const HELP_COL3: HelpSection[] = [
   {
-    titleKey: "help.trayMenu",
+    titleKey: "help.notes",
     rows: [
-      ["help.tray.newNote", "help.tray.newNoteV"],
-      ["help.tray.newTodo", "help.tray.newTodoV"],
-      ["help.tray.newCountdown", "help.tray.newCountdownV"],
-      ["help.tray.notebook", "help.tray.notebookV"],
-      ["help.tray.autostart", "help.tray.autostartV"],
-      ["help.tray.size", "help.tray.sizeV"],
+      ["help.notes.click", "help.notes.clickV"],
+      ["help.notes.editor", "help.notes.editorV"],
+      ["help.notes.time", "help.notes.timeV"],
+      ["help.notes.check", "help.notes.checkV"],
+      ["help.notes.remind", "help.notes.remindV"],
+      ["help.notes.bar", "help.notes.barV"],
     ],
   },
   {
-    titleKey: "help.todoCard",
+    titleKey: "help.notebook",
     rows: [
-      ["help.todo.click", "help.todo.clickV"],
-      ["help.todo.dbl", "help.todo.dblV"],
-      ["help.todo.check", "help.todo.checkV"],
-      ["help.todo.remind", "help.todo.remindV"],
-      ["help.todo.tab", "help.todo.tabV"],
+      ["help.notebook.tabs", "help.notebook.tabsV"],
+      ["help.notebook.trash", "help.notebook.trashV"],
+    ],
+  },
+  {
+    titleKey: "help.trayMenu",
+    rows: [
+      ["help.tray.new", "help.tray.newV"],
+      ["help.tray.toggles", "help.tray.togglesV"],
+      ["help.tray.area", "help.tray.areaV"],
+      ["help.tray.misc", "help.tray.miscV"],
     ],
   },
 ];

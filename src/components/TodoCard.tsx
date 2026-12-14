@@ -14,6 +14,7 @@ import {
 import { api } from "../api";
 import { startDrag } from "@crabnebula/tauri-plugin-drag";
 import { isReordering } from "../reorderGuard";
+import { dragGroup, handleSelectClick, selectedGroup, useIsSelected } from "../selection";
 import type { Item, Todo } from "../types";
 import RichText from "./RichText";
 import { hasImages, stripImages } from "../inlineImages";
@@ -89,6 +90,7 @@ export default function TodoCard({
   const lastClickT = useRef(0);
   const downPt = useRef<{ x: number; y: number; t: number } | null>(null);
   const dragStarted = useRef(false);
+  const selected = useIsSelected(item.id);
 
   const cw = todoCardWidth(size);
   const ch = todoCardHeight(size);
@@ -138,6 +140,12 @@ export default function TodoCard({
       downPt.current = null;
       window.dispatchEvent(new CustomEvent("card-drag-end"));
     };
+    // 拖的是多选中的一张：被选卡片一起拖出
+    const group = selectedGroup(item);
+    if (group) {
+      dragGroup(group).finally(done);
+      return;
+    }
     if (IS_MAC) {
       const icon = dragImage(title, text);
       if (!icon) {
@@ -185,6 +193,11 @@ export default function TodoCard({
     if (e.button !== 0) return;
     const now = performance.now();
     if (now - d.t > 600) return; // 长按忽略
+    // Ctrl / ⌘ + 单击：切换多选，不打开编辑
+    if (handleSelectClick(e, item.id)) {
+      lastClickT.current = 0;
+      return;
+    }
     // 单击即打开编辑弹窗；双击的第二击不重复触发（弹窗已由第一击打开）
     if (now - lastClickT.current < 300) {
       lastClickT.current = 0;
@@ -201,6 +214,7 @@ export default function TodoCard({
       className={
         "pegged-slot todo-slot" +
         (dragging ? " dragging" : "") +
+        (selected ? " selected" : "") +
         (falling ? " falling" : "") +
         (reorder ? " reordering" : "")
       }

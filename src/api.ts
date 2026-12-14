@@ -61,7 +61,6 @@ export const api = {
       items: SavedItem[];
       size: string | null;
       hideEntryCards?: boolean;
-      hideCameraCard?: boolean;
       lang?: string | null;
       notes?: SavedNote[];
       todos?: SavedTodo[];
@@ -72,8 +71,7 @@ export const api = {
     notes: SavedNote[],
     todos: SavedTodo[],
     countdowns: SavedCountdown[],
-    hideEntryCards: boolean,
-    hideCameraCard: boolean
+    hideEntryCards: boolean
   ) =>
     invoke<void>("save_state", {
       items,
@@ -81,7 +79,6 @@ export const api = {
       todos,
       countdowns,
       hideEntryCards,
-      hideCameraCard,
     }),
   openPath: (path: string) => invoke<void>("open_path", { path }),
   /** 正文内联图片：在独立大窗口中查看 / 标注（w / h 为图片原始尺寸，用于适配窗口大小；token 用于回填编辑结果） */
@@ -126,6 +123,9 @@ export const api = {
   /** 确认框选（冻结帧原始像素坐标）：裁剪、叠加标注层（透明底 PNG 的 base64）存 PNG 并挂上绳子 */
   screenshotConfirm: (x: number, y: number, w: number, h: number, annot?: string) =>
     invoke<void>("screenshot_confirm", { x, y, w, h, annot }),
+  /** 下载：裁剪 + 标注合成为 PNG 写到 path，随后结束截图 */
+  screenshotSave: (x: number, y: number, w: number, h: number, path: string, annot?: string) =>
+    invoke<void>("screenshot_save", { x, y, w, h, annot, path }),
   screenshotCancel: () => invoke<void>("screenshot_cancel"),
   /** 显示截图窗口（macOS 先以全透明显示，见 screenshotReveal） */
   screenshotShow: () => invoke<void>("screenshot_show"),

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { save } from "@tauri-apps/plugin-dialog";
 import { api } from "../api";
 import {
   AnnotLayer,
@@ -211,9 +212,9 @@ function ScreenshotSession({ frame }: { frame: ArrayBuffer }) {
 
   const cancel = useCallback(() => void api.screenshotCancel(), []);
 
-  // 确认：导出标注层（透明 PNG → base64）随坐标一并交给后端叠加
-  const confirm = useCallback(async () => {
-    if (!sel || !natural || sel.w < MIN_PX || sel.h < MIN_PX) return;
+  // 导出：选区的原始像素坐标 + 标注层（透明 PNG → base64，无标注为空），交给后端裁剪叠加
+  const exportShot = useCallback(async () => {
+    if (!sel || !natural || sel.w < MIN_PX || sel.h < MIN_PX) return null;
     // 未提交的文字一并带上
     const finalShapes = editRef.current ? applyEdit(shapes, editRef.current) : shapes;
     // 逻辑坐标 → 冻结帧原始像素（图片铺满窗口，按比例换算，兼容任意缩放）
@@ -247,14 +248,37 @@ function ScreenshotSession({ frame }: { frame: ArrayBuffer }) {
         annot = btoa(bin);
       }
     }
-    void api.screenshotConfirm(
-      Math.round(sel.x * kx),
-      Math.round(sel.y * ky),
-      Math.max(1, Math.round(sel.w * kx)),
-      Math.max(1, Math.round(sel.h * ky)),
+    return {
+      x: Math.round(sel.x * kx),
+      y: Math.round(sel.y * ky),
+      w: Math.max(1, Math.round(sel.w * kx)),
+      h: Math.max(1, Math.round(sel.h * ky)),
       annot,
-    );
+    };
   }, [sel, natural, shapes, editRef]);
+
+  // 确认：挂到绳上
+  const confirm = useCallback(async () => {
+    const r = await exportShot();
+    if (r) void api.screenshotConfirm(r.x, r.y, r.w, r.h, r.annot);
+  }, [exportShot]);
+
+  // 下载：选择保存路径后写出 PNG（取消保存对话框则继续编辑）
+  const download = useCallback(async () => {
+    const r = await exportShot();
+    if (!r) return;
+    const d = new Date();
+    const p2 = (n: number) => String(n).padStart(2, "0");
+    const name = `截图_${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}_${p2(d.getHours())}${p2(
+      d.getMinutes(),
+    )}${p2(d.getSeconds())}.png`;
+    const path = await save({
+      defaultPath: name,
+      filters: [{ name: t("screenshot.saveFilter"), extensions: ["png"] }],
+    });
+    if (!path) return;
+    await api.screenshotSave(r.x, r.y, r.w, r.h, path, r.annot).catch(console.error);
+  }, [exportShot, t]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -503,6 +527,7 @@ function ScreenshotSession({ frame }: { frame: ArrayBuffer }) {
           <AnnotToolbar
             a={a}
             onCancel={cancel}
+            onDownload={() => void download()}
             onConfirm={() => void confirm()}
             confirmLabel={t("screenshot.confirm")}
           />

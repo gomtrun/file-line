@@ -17,18 +17,18 @@ interface Props {
   x: number;
   tilt: number;
   zIndex: number;
-  /** 左图（便笺）：新增便笺 */
+  /** 左上（便笺）：新增便笺 */
   onNote: (e: React.MouseEvent) => void;
-  /** 中图（待办）：新增待办 */
-  onTodo: (e: React.MouseEvent) => void;
-  /** 右图（笔记本）：打开便笺管理器 */
+  /** 右上（相机）：开始区域截图 */
+  onShot: (e: React.MouseEvent) => void;
+  /** 左下（笔记本）：打开便笺管理器 */
   onNotebook: (e: React.MouseEvent) => void;
-  /** 第二行首图（倒计时）：新增倒计时 */
-  onCountdown: (e: React.MouseEvent) => void;
+  /** 右下（说明文档）：弹出使用说明 */
+  onHelp: (e: React.MouseEvent) => void;
 }
 
 // 便笺管理入口卡片：与普通卡片同款视觉（衣夹 + 白边玻璃卡），
-// 卡面内三张图（便笺 / 待办 / 笔记本），两行摆放——笔记本被挤到第二行。
+// 卡面内四张图，两行：第一行 便笺 + 截图，第二行 笔记本 + 使用说明。
 // 常驻绳尾，只响应点击：
 // 不支持右键（吞掉原生菜单）、不能拖动 / 重排 / 取下。
 export default function EntryCard({
@@ -38,9 +38,9 @@ export default function EntryCard({
   tilt,
   zIndex,
   onNote,
-  onTodo,
+  onShot,
   onNotebook,
-  onCountdown,
+  onHelp,
 }: Props) {
   const { t } = useTranslation();
   const rotRef = useEntrySwing(tilt);
@@ -78,17 +78,10 @@ export default function EntryCard({
               </div>
               <div
                 className="entry-img-btn"
-                title={t("entry.todo")}
-                onClick={onTodo}
+                title={t("entry.camera")}
+                onClick={onShot}
               >
-                <img src="/todo.png" alt={t("entry.todo")} draggable={false} />
-              </div>
-              <div
-                className="entry-img-btn"
-                title={t("entry.countdown")}
-                onClick={onCountdown}
-              >
-                <img src="/countdown.png" alt={t("entry.countdown")} draggable={false} />
+                <img src="/camera.png" alt={t("entry.camera")} draggable={false} />
               </div>
               <div
                 className="entry-img-btn"
@@ -96,6 +89,13 @@ export default function EntryCard({
                 onClick={onNotebook}
               >
                 <img src="/notebook.png" alt={t("entry.notebook")} draggable={false} />
+              </div>
+              <div
+                className="entry-img-btn"
+                title={t("entry.help")}
+                onClick={onHelp}
+              >
+                <img src="/help.png" alt={t("entry.help")} draggable={false} />
               </div>
             </div>
           </div>
@@ -105,7 +105,7 @@ export default function EntryCard({
   );
 }
 
-/** 入口类卡片（入口卡 / 相机卡）共用：入场摆动 + 阵风 + 揭幕，返回旋转层 ref */
+/** 入口卡片：入场摆动 + 阵风 + 揭幕，返回旋转层 ref */
 export function useEntrySwing(tilt: number) {
   const rotRef = useRef<HTMLDivElement>(null);
 

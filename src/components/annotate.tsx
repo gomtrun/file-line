@@ -422,6 +422,8 @@ export const ICONS: Record<Tool | "undo" | "redo", string[]> = {
   mosaic: ["M2.5 2.5H7V7H2.5Z", "M9 2.5H13.5V7H9Z", "M2.5 9H7V13.5H2.5Z", "M9 9H13.5V13.5H9Z"],
 };
 
+export const ICONS_DOWNLOAD = ["M8 2.5V10", "M4.5 6.8 8 10.3l3.5-3.5", "M3 13.5H13"];
+
 export const ICONS_DELETE = ["M3 4.5H13", "M6.5 4.5V3H9.5V4.5", "M4.5 4.5 5.2 13H10.8L11.5 4.5"];
 
 /** 整图像素化：缩小 MOSAIC_CELL 倍再无插值放大（马赛克取样源） */
@@ -834,6 +836,7 @@ export function AnnotToolbar({
   onConfirm,
   confirmLabel,
   leading,
+  onDownload,
 }: {
   a: Annotations;
   onCancel: () => void;
@@ -841,6 +844,8 @@ export function AnnotToolbar({
   confirmLabel: string;
   /** 主栏最左侧的额外按钮（查看窗口的放大 / 缩小），其后自动加分隔线 */
   leading?: ReactNode;
+  /** 提供时在取消按钮前显示「下载」按钮 */
+  onDownload?: () => void;
 }) {
   const { t } = useTranslation();
   const { target, tool, hist, editing, pickedShape, applyProp } = a;
@@ -876,6 +881,11 @@ export function AnnotToolbar({
           </button>
         ))}
         <span className="ss-sep" />
+        {onDownload && (
+          <button className="ss-tool" title={t("screenshot.download")} onClick={onDownload}>
+            <Icon paths={ICONS_DOWNLOAD} />
+          </button>
+        )}
         <button className="tp-btn" onClick={onCancel}>
           {t("screenshot.cancel")}
         </button>

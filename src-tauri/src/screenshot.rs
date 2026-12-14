@@ -575,21 +575,12 @@ pub fn screenshot_image() -> Result<tauri::ipc::Response, String> {
     Ok(tauri::ipc::Response::new(out))
 }
 
-/// 确认框选：(x, y, w, h) 为冻结帧原始像素坐标；annot 为前端导出的标注层
-/// （与裁剪区域同尺寸的透明底 PNG 的 base64，无标注时为空）。
-/// 裁剪 → 叠加标注 → 存 PNG 挂上绳子。
-#[tauri::command]
-pub fn screenshot_confirm(
-    app: AppHandle,
-    x: u32,
-    y: u32,
-    w: u32,
-    h: u32,
-    annot: Option<String>,
-) -> Result<(), String> {
+/// 按原始像素坐标裁剪冻结帧（BGRA → RGBA，不改动帧本身）并叠加前端导出的标注层
+/// （与裁剪区域同尺寸的透明底 PNG 的 base64）
+fn compose(x: u32, y: u32, w: u32, h: u32, annot: Option<String>) -> Result<RgbaImage, String> {
     let mut cropped = {
-        let mut guard = FRAME.lock().unwrap();
-        let fr = guard.as_mut().ok_or("no frame")?;
+        let guard = FRAME.lock().unwrap();
+        let fr = guard.as_ref().ok_or("no frame")?;
         let x = x.min(fr.w.saturating_sub(1));
         let y = y.min(fr.h.saturating_sub(1));
         let w = w.min(fr.w - x).max(1);
@@ -601,12 +592,9 @@ pub fn screenshot_confirm(
         let mut rgba = Vec::with_capacity(cw * h as usize * 4);
         for row in 0..h as usize {
             let off = (y as usize + row) * stride + x as usize * 4;
-            let line = &mut fr.bgra[off..off + cw * 4];
-            for px in line.chunks_exact_mut(4) {
-                px.swap(0, 2);
-                px[3] = 255;
+            for px in fr.bgra[off..off + cw * 4].chunks_exact(4) {
+                rgba.extend_from_slice(&[px[2], px[1], px[0], 255]);
             }
-            rgba.extend_from_slice(line);
         }
         RgbaImage::from_raw(w, h, rgba).ok_or("bad crop buffer")?
     };
@@ -618,13 +606,49 @@ pub fn screenshot_confirm(
             }
         }
     }
-    close(&app);
+    Ok(cropped)
+}
+
+fn encode_png(img: &RgbaImage) -> Result<Vec<u8>, String> {
     let mut png = Cursor::new(Vec::new());
-    cropped
-        .write_to(&mut png, image::ImageFormat::Png)
+    img.write_to(&mut png, image::ImageFormat::Png)
         .map_err(|e| e.to_string())?;
-    let path = clipboard::save_inbox_png_named(&app, png.get_ref(), "截图").ok_or("save failed")?;
+    Ok(png.into_inner())
+}
+
+/// 确认框选：(x, y, w, h) 为冻结帧原始像素坐标；annot 为前端导出的标注层
+/// （无标注时为空）。裁剪 → 叠加标注 → 存 PNG 挂上绳子。
+#[tauri::command]
+pub fn screenshot_confirm(
+    app: AppHandle,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    annot: Option<String>,
+) -> Result<(), String> {
+    let cropped = compose(x, y, w, h, annot)?;
+    close(&app);
+    let png = encode_png(&cropped)?;
+    let path = clipboard::save_inbox_png_named(&app, &png, "截图").ok_or("save failed")?;
     let _ = app.emit("clip-new", serde_json::json!({ "paths": [path] }));
+    Ok(())
+}
+
+/// 下载：同 screenshot_confirm 裁剪 + 叠加标注，存为 PNG 到用户选择的路径，随后结束截图
+#[tauri::command]
+pub fn screenshot_save(
+    app: AppHandle,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    annot: Option<String>,
+    path: String,
+) -> Result<(), String> {
+    let png = encode_png(&compose(x, y, w, h, annot)?)?;
+    std::fs::write(&path, png).map_err(|e| e.to_string())?;
+    close(&app);
     Ok(())
 }
 

@@ -59,8 +59,6 @@ pub struct AppState {
     /// 不能依赖菜单项 is_checked()：Windows 点击时系统会先自动翻转勾选态，
     /// 读到的已是新值，取反会得到旧值（点了没反应）。这里显式维护并显式 set_checked
     pub hide_entry_cards: Mutex<bool>,
-    /// 隐藏相机卡片开关（同上，托盘「隐藏相机卡片」的内存事实源）
-    pub hide_camera_card: Mutex<bool>,
     /// 界面语言（"zh" / "en"）：托盘菜单与前端共用的内存事实源。
     /// None = 未持久化过，按系统地区推断（zh-* → zh，其它 → en）
     pub lang: Mutex<Option<String>>,
@@ -230,9 +228,6 @@ struct Persisted {
     /// 隐藏晾衣绳上的特殊入口卡片（便笺管理入口），托盘菜单勾选
     #[serde(default, alias = "hideEntryCards")]
     hide_entry_cards: bool,
-    /// 隐藏晾衣绳上的相机卡片（截图入口），托盘菜单勾选，默认不隐藏
-    #[serde(default, alias = "hideCameraCard")]
-    hide_camera_card: bool,
     /// 自动挂载图片：是否监听剪贴板（截图 / 复制图片自动挂绳），默认关闭
     #[serde(default, alias = "autoMountImages")]
     auto_mount_images: bool,
@@ -279,7 +274,6 @@ fn get_state(app: AppHandle) -> serde_json::Value {
         })).collect::<Vec<_>>(),
         "size": p.size,
         "hideEntryCards": p.hide_entry_cards,
-        "hideCameraCard": p.hide_camera_card,
         "autoMountImages": p.auto_mount_images,
         "lang": p.lang,
         "notes": p.notes.iter().map(|n| serde_json::json!({
@@ -323,7 +317,6 @@ fn save_state(
     todos: Vec<PersistedTodo>,
     countdowns: Vec<PersistedCountdown>,
     hide_entry_cards: bool,
-    hide_camera_card: bool,
 ) {
     let size = app.state::<AppState>().size.lock().unwrap().as_str().to_string();
     // 语言由托盘菜单维护（AppState 内存事实源），前端 save_state 不覆盖
@@ -339,7 +332,6 @@ fn save_state(
             items,
             size: Some(size),
             hide_entry_cards,
-            hide_camera_card,
             auto_mount_images,
             trigger_range,
             lang,
@@ -939,7 +931,6 @@ pub fn run() {
         .manage(AppState {
             size: Mutex::new(SizeKey::Small),
             hide_entry_cards: Mutex::new(false),
-            hide_camera_card: Mutex::new(false),
             lang: Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
@@ -970,6 +961,7 @@ pub fn run() {
             screenshot::start_screenshot,
             screenshot::screenshot_image,
             screenshot::screenshot_confirm,
+            screenshot::screenshot_save,
             screenshot::screenshot_cancel,
             screenshot::screenshot_show,
             screenshot::screenshot_reveal,
@@ -983,8 +975,6 @@ pub fn run() {
             }
             // 恢复「隐藏入口卡片」开关（托盘菜单勾选态）
             *app.state::<AppState>().hide_entry_cards.lock().unwrap() = st.hide_entry_cards;
-            // 恢复「隐藏相机卡片」开关（默认不隐藏）
-            *app.state::<AppState>().hide_camera_card.lock().unwrap() = st.hide_camera_card;
             // 恢复「自动挂载图片」开关（剪贴板监听，默认关闭）
             clipboard::set_watch_enabled(st.auto_mount_images);
             // 恢复触发区域（缺省全宽）
@@ -1044,11 +1034,8 @@ pub fn run() {
 /// （同为中文地区），其余地区默认英文
 struct TrayText {
     note_new: &'static str,
-    todo_new: &'static str,
-    countdown_new: &'static str,
     note_open: &'static str,
     hide_entry: &'static str,
-    hide_camera: &'static str,
     auto_mount: &'static str,
     trigger_area: &'static str,
     language: &'static str,
@@ -1066,11 +1053,8 @@ struct TrayText {
 
 const TRAY_ZH: TrayText = TrayText {
     note_new: "新增便笺",
-    todo_new: "新增待办",
-    countdown_new: "新增倒计时",
     note_open: "打开笔记本",
     hide_entry: "隐藏入口卡片",
-    hide_camera: "隐藏相机卡片",
     auto_mount: "自动挂载图片",
     trigger_area: "选择触发区域",
     language: "语言",
@@ -1088,11 +1072,8 @@ const TRAY_ZH: TrayText = TrayText {
 
 const TRAY_EN: TrayText = TrayText {
     note_new: "New Note",
-    todo_new: "New Todo",
-    countdown_new: "New Countdown",
     note_open: "Open Notebook",
     hide_entry: "Hide entry card",
-    hide_camera: "Hide camera card",
     auto_mount: "Auto mount images",
     trigger_area: "Select trigger area",
     language: "Language",
@@ -1119,11 +1100,8 @@ fn tray_text(lang: &str) -> &'static TrayText {
 /// 需要在语言切换时更新文本的托盘菜单项 handle 集合
 struct TrayItems {
     note_new: MenuItem<Wry>,
-    todo_new: MenuItem<Wry>,
-    countdown_new: MenuItem<Wry>,
     note_open: MenuItem<Wry>,
     hide_entry: CheckMenuItem<Wry>,
-    hide_camera: CheckMenuItem<Wry>,
     auto_mount: CheckMenuItem<Wry>,
     trigger_area: MenuItem<Wry>,
     help: MenuItem<Wry>,
@@ -1143,11 +1121,8 @@ struct TrayItems {
 fn apply_tray_lang(app: &AppHandle, items: &TrayItems, lang: &str) {
     let txt = tray_text(lang);
     let _ = items.note_new.set_text(txt.note_new);
-    let _ = items.todo_new.set_text(txt.todo_new);
-    let _ = items.countdown_new.set_text(txt.countdown_new);
     let _ = items.note_open.set_text(txt.note_open);
     let _ = items.hide_entry.set_text(txt.hide_entry);
-    let _ = items.hide_camera.set_text(txt.hide_camera);
     let _ = items.auto_mount.set_text(txt.auto_mount);
     let _ = items.trigger_area.set_text(txt.trigger_area);
     let _ = items.help.set_text(txt.help);
@@ -1202,15 +1177,6 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         *app_state.hide_entry_cards.lock().unwrap(),
         None::<&str>,
     )?;
-    // 隐藏相机卡片：勾选后收起晾衣绳上的相机卡片（截图入口），默认不隐藏
-    let hide_camera = CheckMenuItem::with_id(
-        app,
-        "hide-camera-card",
-        txt.hide_camera,
-        true,
-        *app_state.hide_camera_card.lock().unwrap(),
-        None::<&str>,
-    )?;
     // 自动挂载图片：勾选 = 监听剪贴板（截图 / 复制图片自动挂绳）。
     // 勾选态取持久化值（setup 时已恢复到 clipboard 开关），默认关闭
     let auto_mount = CheckMenuItem::with_id(
@@ -1223,10 +1189,6 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     )?;
     // 选择触发区域：打开顶部框选窗口，限定唤出绳子的屏幕 X 区间
     let trigger_area = MenuItem::with_id(app, "trigger-area", txt.trigger_area, true, None::<&str>)?;
-    // 待办入口：与便笺同款（新建待办 + 挂卡片 + 编辑窗）
-    let todo_new = MenuItem::with_id(app, "todo-new", txt.todo_new, true, None::<&str>)?;
-    // 倒计时入口：与待办同款（新建倒计时 + 挂卡片 + 编辑窗）
-    let countdown_new = MenuItem::with_id(app, "countdown-new", txt.countdown_new, true, None::<&str>)?;
     // 语言二级子菜单（使用说明上方）：中文 / English 单选
     let lang_zh = CheckMenuItem::with_id(app, "lang-zh", txt.lang_zh, true, lang == "zh", None::<&str>)?;
     let lang_en = CheckMenuItem::with_id(app, "lang-en", txt.lang_en, true, lang == "en", None::<&str>)?;
@@ -1238,7 +1200,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let menu = Menu::with_items(
         app,
         &[
-            &note_new, &todo_new, &countdown_new, &note_open, &hide_entry, &hide_camera, &auto_mount, &trigger_area, &sep,
+            &note_new, &note_open, &hide_entry, &auto_mount, &trigger_area, &sep,
             &lang_menu, &help, &sep,
             &size_menu, &autostart, &sep, &quit,
         ],
@@ -1250,16 +1212,12 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let (small_h, medium_h, large_h) = (small.clone(), medium.clone(), large.clone());
     let autostart_h = autostart.clone();
     let hide_entry_h = hide_entry.clone();
-    let hide_camera_h = hide_camera.clone();
     let auto_mount_h = auto_mount.clone();
     // 语言菜单文本随语言切换重建，需持有全部可变文本菜单项 handle
     let tray_items_lang = TrayItems {
         note_new: note_new.clone(),
-        todo_new: todo_new.clone(),
-        countdown_new: countdown_new.clone(),
         note_open: note_open.clone(),
         hide_entry: hide_entry.clone(),
-        hide_camera: hide_camera.clone(),
         auto_mount: auto_mount.clone(),
         trigger_area: trigger_area.clone(),
         help: help.clone(),
@@ -1289,14 +1247,6 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                     // 新增便笺：前端建便笺、挂卡片并弹出编辑窗
                     let _ = app.emit("tray-new-note", ());
                 }
-                "todo-new" => {
-                    // 新增待办：前端建待办、挂卡片并弹出编辑窗
-                    let _ = app.emit("tray-new-todo", ());
-                }
-                "countdown-new" => {
-                    // 新增倒计时：前端建倒计时、挂卡片并弹出编辑窗
-                    let _ = app.emit("tray-new-countdown", ());
-                }
                 "note-open" => {
                     // 打开笔记本（便笺管理器）
                     let _ = app.emit("tray-open-notebook", ());
@@ -1313,17 +1263,6 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                     };
                     let _ = hide_entry_h.set_checked(on);
                     let _ = app.emit("hide-entry-cards", on);
-                }
-                "hide-camera-card" => {
-                    // 隐藏相机卡片：同「隐藏入口卡片」，前端负责即时收起/恢复并持久化
-                    let on = {
-                        let st = app.state::<AppState>();
-                        let mut cur = st.hide_camera_card.lock().unwrap();
-                        *cur = !*cur;
-                        *cur
-                    };
-                    let _ = hide_camera_h.set_checked(on);
-                    let _ = app.emit("hide-camera-card", on);
                 }
                 "auto-mount-images" => {
                     // 自动挂载图片：翻转剪贴板监听开关，显式落到目标勾选态

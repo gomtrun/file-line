@@ -12,17 +12,9 @@ export default function CardContent({ item }: { item: Item }) {
       <div className="card-tile entry">
         <div className="entry-mini">
           <img src="/note.png" alt={t("entry.note")} draggable={false} />
-          <img src="/notebook.png" alt={t("entry.notebook")} draggable={false} />
-        </div>
-      </div>
-    );
-  }
-  // 相机卡片（折叠堆叠里的预览）：一张相机小图
-  if (item.kind === "camera") {
-    return (
-      <div className="card-tile entry">
-        <div className="entry-mini">
           <img src="/camera.png" alt={t("entry.camera")} draggable={false} />
+          <img src="/notebook.png" alt={t("entry.notebook")} draggable={false} />
+          <img src="/help.png" alt={t("entry.help")} draggable={false} />
         </div>
       </div>
     );

@@ -7,31 +7,29 @@ import Rope from "./components/Rope";
 import PeggedCard from "./components/PeggedCard";
 import NoteCard from "./components/NoteCard";
 import TodoCard from "./components/TodoCard";
-import NoteEditor from "./components/NoteEditor";
-import TodoEditor from "./components/TodoEditor";
 import TodoReminder from "./components/TodoReminder";
-import CountdownEditor from "./components/CountdownEditor";
+import ComposeEditor, {
+  countdownCompose,
+  isBlankCompose,
+  noteCompose,
+  todoCompose,
+  type ComposeDraft,
+  type ComposeMode,
+} from "./components/ComposeEditor";
 import CountdownCard from "./components/CountdownCard";
 import Notebook from "./components/Notebook";
 import EntryCard from "./components/EntryCard";
-import CameraCard from "./components/CameraCard";
 import OverflowFan from "./components/OverflowFan";
 import ContextMenu, { MenuState } from "./components/ContextMenu";
 import HelpDialog from "./components/HelpDialog";
 import type { Rect } from "./components/WindowDialog";
-import { emptyTodoDraft, todoDraftOf, type TodoDraft } from "./components/TodoFields";
-import {
-  emptyCountdownDraft,
-  countdownDraftOf,
-  type CountdownDraft,
-} from "./components/CountdownFields";
+import type { TodoDraft } from "./components/TodoFields";
+import type { CountdownDraft } from "./components/CountdownFields";
 import type { Item, Note, Todo, Countdown, TrashEntry } from "./types";
 import { api } from "./api";
 import type { NoteFile } from "./api";
 import {
   CARD_GAP,
-  cameraCardHeight,
-  cameraCardWidth,
   cardWidth,
   DOCK_MAX,
   entryCardHeight,
@@ -61,11 +59,23 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { useTheme } from "./theme";
 import { setReordering } from "./reorderGuard";
+import {
+  clearSelection,
+  getSelection,
+  itemText,
+  registerSource,
+  selectedGroup,
+  setSelection,
+} from "./selection";
+import GroupGhost from "./components/GroupGhost";
 import i18next from "i18next";
 import { useTranslation } from "react-i18next";
 
 let seq = 1;
 const nextId = () => `i${seq++}`;
+/** 统一编辑窗打开时编辑的条目 */
+type ComposeOrigin = { kind: ComposeMode; id: string };
+const composeKey = (o: ComposeOrigin) => `compose:${o.kind}:${o.id}`;
 let noteSeq = 1;
 const nextNoteId = () => `n${Date.now().toString(36)}-${noteSeq++}`;
 let todoSeq = 1;
@@ -110,16 +120,8 @@ const entryItem: Item = {
   source: "clip",
 };
 
-// 相机卡片（截图入口）：同为绳尾虚拟卡片，排在入口卡片左侧
-const cameraItem: Item = {
-  id: "camera",
-  path: "",
-  name: "截图",
-  kind: "camera",
-  tilt: (Math.random() * 2 - 1) * 2.5,
-  index: ENTRY_INDEX - 1,
-  source: "clip",
-};
+/** 多选夹子拖拽会话：被选卡片 id（绳上顺序）+ 鼠标位置 */
+type GroupMove = { ids: string[]; mx: number; my: number };
 
 /** 另存为的便笺文件名：正文（去首尾空格）前 10 字 + 下划线 + 序号 */
 function noteFileName(text: string, index: number): string {
@@ -148,7 +150,6 @@ export default function App() {
   // 隐藏晾衣绳上的特殊入口卡片（便笺管理入口），托盘菜单勾选后生效并持久化
   const [hideEntry, setHideEntry] = useState(false);
   // 隐藏相机卡片（截图入口），托盘菜单「隐藏相机卡片」，默认不隐藏
-  const [hideCamera, setHideCamera] = useState(false);
   const [revealed, setRevealed] = useState(false);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [helpOpen, setHelpOpen] = useState(false); // 使用说明弹窗（托盘菜单触发）
@@ -231,18 +232,6 @@ export default function App() {
     (id: string) => setTrash((prev) => prev.filter((t) => t.id !== id)),
     []
   );
-  // 倒计时编辑弹窗（可同时开多个；同一倒计时只开一个，重复触发就是置顶）
-  const [countdownEditors, setCountdownEditors] = useState<
-    { countdownId: string; cardId: string; draft: CountdownDraft; creating: boolean }[]
-  >([]);
-  const countdownEditorsRef = useRef(countdownEditors);
-  countdownEditorsRef.current = countdownEditors;
-  // 待办编辑弹窗（可同时开多个；同一待办只开一个，重复触发就是置顶）
-  const [todoEditors, setTodoEditors] = useState<
-    { todoId: string; cardId: string; draft: TodoDraft; creating: boolean }[]
-  >([]);
-  const todoEditorsRef = useRef(todoEditors);
-  todoEditorsRef.current = todoEditors;
   // ---------- 待办提醒 ----------
   const [reminder, setReminder] = useState<ReminderTarget | null>(null);
   const [reminderRect, setReminderRect] = useState<Rect | null>(null);
@@ -253,13 +242,13 @@ export default function App() {
   snoozesRef.current = snoozes;
   const [snoozeMin, setSnoozeMin] = useState(5);
   const firedRef = useRef<Set<string>>(new Set()); // 已触发过的提醒（本次运行期）
-  // 便笺编辑弹窗（可同时开多个；同一便笺只开一个，重复触发就是置顶）
-  // creating = 本次是新建（空内容提交则丢弃）
-  const [editors, setEditors] = useState<
-    { noteId: string; cardId: string; text: string; creating: boolean }[]
+  // 统一编辑弹窗（便笺 / 待办 / 倒计时共用；可同时开多个，同一条目只开一个，重复触发就是置顶）
+  // origin = 打开时编辑的条目；creating = 本次是新建（什么都没填就丢弃）
+  const [composers, setComposers] = useState<
+    { key: string; origin: ComposeOrigin; cardId: string; initial: ComposeDraft; creating: boolean }[]
   >([]);
-  const editorsRef = useRef(editors);
-  editorsRef.current = editors;
+  const composersRef = useRef(composers);
+  composersRef.current = composers;
   const [notebookOpen, setNotebookOpen] = useState(false);
   // 弹窗层级：key → 序号，点谁谁 +1 置顶（各弹窗独立层级）
   const zRef = useRef(0);
@@ -269,9 +258,6 @@ export default function App() {
     const v = zRef.current;
     setZMap((prev) => ({ ...prev, [key]: v }));
   }, []);
-  const editorKey = (noteId: string) => `editor:${noteId}`;
-  const todoEditorKey = (todoId: string) => `todo-editor:${todoId}`;
-  const countdownEditorKey = (countdownId: string) => `countdown-editor:${countdownId}`;
   const NOTEBOOK_KEY = "notebook";
   // 便笺 / 笔记本弹窗矩形（按 id 分开存，两个弹窗可同时打开）
   const [dlgRects, setDlgRects] = useState<Record<string, Rect>>({});
@@ -289,8 +275,8 @@ export default function App() {
       return { ...prev, [id]: r };
     });
   }, []);
-  const editorRectFor = useCallback(
-    (noteId: string) => (r: Rect | null) => reportRect(editorKey(noteId), r),
+  const composeRectFor = useCallback(
+    (key: string) => (r: Rect | null) => reportRect(key, r),
     [reportRect]
   );
   const notebookRect = useCallback(
@@ -308,6 +294,10 @@ export default function App() {
   const [reorder, setReorder] = useState<{ id: string; mx: number } | null>(null); // 夹子拖拽重排：被拖卡片 id + 鼠标 x
   const reorderRef = useRef<{ id: string; mx: number } | null>(null);
   reorderRef.current = reorder;
+  // 多选夹子拖拽：被选卡片原地不动，鼠标下显示聚拢的卡片堆，松手时统一移到落点
+  const [groupMove, setGroupMove] = useState<GroupMove | null>(null);
+  const groupMoveRef = useRef<GroupMove | null>(null);
+  groupMoveRef.current = groupMove;
   const wheelAccRef = useRef(0); // 滚轮累积量（触控板小步事件合并防抖）
   // ---------- 卡片悬停放大（Rust 钩子转发条带内鼠标位置） ----------
   const panelRef = useRef<HTMLDivElement>(null);
@@ -338,9 +328,7 @@ export default function App() {
   // 任一弹窗打开：不自动收起绳子（弹窗期间窗口已全屏化）
   const anyModal =
     helpOpen ||
-    editors.length > 0 ||
-    todoEditors.length > 0 ||
-    countdownEditors.length > 0 ||
+    composers.length > 0 ||
     notebookOpen;
   const anyModalRef = useRef(false);
   anyModalRef.current = anyModal;
@@ -532,6 +520,37 @@ export default function App() {
 
   const itemsRef = useRef<Item[]>([]);
   itemsRef.current = items;
+  // 多选：注册卡片数据源（多选拖出 / 另存为取其余卡片与文字）
+  registerSource(
+    () => itemsRef.current,
+    (it) => {
+      if (it.kind === "note") return it.text ?? "";
+      if (it.kind === "todo") {
+        const td = todosRef.current.find((x) => x.id === it.todoId);
+        return td ? `${td.title}\n${td.text}`.trim() : "";
+      }
+      if (it.kind === "countdown") {
+        const cd = countdownsRef.current.find((x) => x.id === it.countdownId);
+        return cd ? `${cd.title}\n${cd.text}`.trim() : "";
+      }
+      return "";
+    },
+  );
+  // 卡片被取下后从多选里剔除
+  useEffect(() => {
+    const cur = getSelection();
+    if (!cur.size) return;
+    const alive = new Set(items.map((i) => i.id));
+    if ([...cur].some((id) => !alive.has(id))) setSelection([...cur].filter((id) => alive.has(id)));
+  }, [items]);
+  // Esc 清空多选
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") clearSelection();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // ---------- 初始化 ----------
   useEffect(() => {
@@ -547,7 +566,6 @@ export default function App() {
         }
         // 入口卡片隐藏开关（托盘菜单「隐藏入口卡片」）
         setHideEntry(!!st.hideEntryCards);
-        setHideCamera(!!st.hideCameraCard);
         // 语言：以 Rust 持久化/推断结果为准（托盘菜单与前端保持一致）
         if (st.lang === "zh" || st.lang === "en") {
           void i18next.changeLanguage(st.lang);
@@ -684,14 +702,6 @@ export default function App() {
     const un10 = listen("tray-new-note", () => {
       createNote();
     });
-    // 托盘菜单「新增待办」：新建待办（挂卡片 + 编辑窗）
-    const un12 = listen("tray-new-todo", () => {
-      createTodo();
-    });
-    // 托盘菜单「新增倒计时」：新建倒计时（挂卡片 + 编辑窗）
-    const un13 = listen("tray-new-countdown", () => {
-      createCountdown();
-    });
     // 托盘菜单「打开笔记本」：唤出绳子并打开便笺管理器
     const un11 = listen("tray-open-notebook", () => {
       reveal();
@@ -706,13 +716,6 @@ export default function App() {
       reveal();
       // i18next.t 按当前语言取文案：闭包里捕获的 tr 固定在挂载时的语言，切换后不会变
       showToast(on ? i18next.t("toast.entryHidden") : i18next.t("toast.entryShown"));
-    });
-    // 托盘菜单「隐藏相机卡片」：同上
-    const unCam = listen<boolean>("hide-camera-card", (e) => {
-      const on = !!e.payload;
-      setHideCamera(on);
-      reveal();
-      showToast(on ? i18next.t("toast.cameraHidden") : i18next.t("toast.cameraShown"));
     });
     // 截图失败（如 macOS 未授予屏幕录制权限）：唤出绳子给出提示
     const unShotFail = listen<string>("screenshot-failed", (e) => {
@@ -855,10 +858,7 @@ export default function App() {
       un9.then((f) => f());
       un10.then((f) => f());
       un11.then((f) => f());
-      un12.then((f) => f());
-      un13.then((f) => f());
       un14.then((f) => f());
-      unCam.then((f) => f());
       unShotFail.then((f) => f());
       un15.then((f) => f());
       un16.then((f) => f());
@@ -1024,16 +1024,17 @@ export default function App() {
     }, 680);
   }, []);
 
-  // ---------- 便笺 ----------
-  /** 打开便笺编辑窗：同一便笺已开着就只置顶，不重复开窗 */
-  const openNoteEditor = useCallback(
-    (noteId: string, cardId: string, text: string, creating: boolean) => {
+  // ---------- 统一编辑窗（便笺 / 待办 / 倒计时） ----------
+  /** 打开编辑窗：同一条目已开着就只置顶，不重复开窗 */
+  const openComposer = useCallback(
+    (origin: ComposeOrigin, cardId: string, initial: ComposeDraft, creating: boolean) => {
       cancelHide();
-      bringToFront(editorKey(noteId));
-      setEditors((prev) =>
-        prev.some((e) => e.noteId === noteId)
+      const key = composeKey(origin);
+      bringToFront(key);
+      setComposers((prev) =>
+        prev.some((c) => c.key === key)
           ? prev
-          : [...prev, { noteId, cardId, text, creating }]
+          : [...prev, { key, origin, cardId, initial, creating }]
       );
     },
     [bringToFront, cancelHide]
@@ -1045,122 +1046,192 @@ export default function App() {
     const id = newNote();
     const item = addNoteCard(id, "");
     reveal();
-    openNoteEditor(id, item.id, "", true);
+    openComposer({ kind: "note", id }, item.id, noteCompose(""), true);
     return id;
-  }, [addNoteCard, cancelHide, newNote, openNoteEditor, reveal]);
+  }, [addNoteCard, cancelHide, newNote, openComposer, reveal]);
 
-  /** 打开待办编辑窗：同一待办已开着就只置顶，不重复开窗 */
-  const openTodoEditor = useCallback(
-    (todoId: string, cardId: string, draft: TodoDraft, creating: boolean) => {
-      cancelHide();
-      bringToFront(todoEditorKey(todoId));
-      setTodoEditors((prev) =>
-        prev.some((e) => e.todoId === todoId)
-          ? prev
-          : [...prev, { todoId, cardId, draft, creating }]
-      );
-    },
-    [bringToFront, cancelHide]
-  );
-
-  /** 新建待办：先建一条，再挂一张卡片到绳上，同时弹出编辑窗 */
+  /** 新建待办：同一个编辑窗，时间面板直接展开在「待办」 */
   const createTodo = useCallback(() => {
     cancelHide();
     const id = newTodo();
     const item = addTodoCard(id, "");
     reveal();
-    openTodoEditor(id, item.id, emptyTodoDraft(), true);
+    openComposer({ kind: "todo", id }, item.id, { ...noteCompose(""), mode: "todo" }, true);
     return id;
-  }, [addTodoCard, cancelHide, newTodo, openTodoEditor, reveal]);
+  }, [addTodoCard, cancelHide, newTodo, openComposer, reveal]);
 
-  /** 单击 / 双击待办卡片 / 菜单「编辑待办」：打开编辑窗 */
-  const editTodoCard = useCallback(
-    (todoId: string) => {
-      const t = todosRef.current.find((x) => x.id === todoId);
-      if (!t) return;
-      openTodoEditor(t.id, "", todoDraftOf(t), false);
-    },
-    [openTodoEditor]
-  );
-
-  /** 打开倒计时编辑窗：同一倒计时已开着就只置顶，不重复开窗 */
-  const openCountdownEditor = useCallback(
-    (countdownId: string, cardId: string, draft: CountdownDraft, creating: boolean) => {
-      cancelHide();
-      bringToFront(countdownEditorKey(countdownId));
-      setCountdownEditors((prev) =>
-        prev.some((e) => e.countdownId === countdownId)
-          ? prev
-          : [...prev, { countdownId, cardId, draft, creating }]
-      );
-    },
-    [bringToFront, cancelHide]
-  );
-
-  /** 新建倒计时：先建一条，再挂一张卡片到绳上，同时弹出编辑窗 */
+  /** 新建倒计时：同一个编辑窗，时间面板直接展开在「倒计时」 */
   const createCountdown = useCallback(() => {
     cancelHide();
     const id = newCountdown();
     const item = addCountdownCard(id, "");
     reveal();
-    openCountdownEditor(id, item.id, emptyCountdownDraft(), true);
+    openComposer({ kind: "countdown", id }, item.id, { ...noteCompose(""), mode: "countdown" }, true);
     return id;
-  }, [addCountdownCard, cancelHide, newCountdown, openCountdownEditor, reveal]);
+  }, [addCountdownCard, cancelHide, newCountdown, openComposer, reveal]);
 
-  /** 双击倒计时卡片 / 菜单「编辑倒计时」：打开编辑窗 */
+  /** 单击待办卡片 / 菜单「编辑待办」：打开编辑窗（面板展开在「待办」） */
+  const editTodoCard = useCallback(
+    (todoId: string) => {
+      const t = todosRef.current.find((x) => x.id === todoId);
+      if (!t) return;
+      openComposer({ kind: "todo", id: t.id }, "", todoCompose(t), false);
+    },
+    [openComposer]
+  );
+
+  /** 单击倒计时卡片 / 菜单「编辑倒计时」：打开编辑窗（面板展开在「倒计时」） */
   const editCountdownCard = useCallback(
     (countdownId: string) => {
       const c = countdownsRef.current.find((x) => x.id === countdownId);
       if (!c) return;
-      openCountdownEditor(c.id, "", countdownDraftOf(c), false);
+      openComposer({ kind: "countdown", id: c.id }, "", countdownCompose(c), false);
     },
-    [openCountdownEditor]
+    [openComposer]
   );
 
-  /** 双击便笺卡片 / 菜单「编辑便笺」：打开编辑窗 */
+  /** 单击便笺卡片 / 菜单「编辑便笺」：打开编辑窗 */
   const editNoteCard = useCallback(
     (item: Item) => {
       if (!item.noteId) return;
-      openNoteEditor(item.noteId, item.id, item.text ?? "", false);
+      const n = notesRef.current.find((x) => x.id === item.noteId);
+      openComposer(
+        { kind: "note", id: item.noteId },
+        item.id,
+        noteCompose(n?.text ?? item.text ?? ""),
+        false
+      );
     },
-    [openNoteEditor]
+    [openComposer]
   );
 
-  /** 打勾：正文写回便笺与绳上所有引用它的卡片 */
-  const submitNote = useCallback(
-    (noteId: string, text: string) => {
-      const ed = editorsRef.current.find((e) => e.noteId === noteId);
-      setEditors((prev) => prev.filter((e) => e.noteId !== noteId));
+  /** 从对应列表里移除条目（不进回收站：用于丢弃空壳 / 形态转换） */
+  const dropEntity = useCallback((o: ComposeOrigin) => {
+    if (o.kind === "note") setNotes((prev) => prev.filter((n) => n.id !== o.id));
+    else if (o.kind === "todo") setTodos((prev) => prev.filter((t) => t.id !== o.id));
+    else setCountdowns((prev) => prev.filter((c) => c.id !== o.id));
+  }, []);
+
+  /**
+   * 打勾：按草稿的最终形态保存。
+   * - 形态没变：写回原条目与绳上所有引用它的卡片；
+   * - 形态变了（便笺 ⇄ 待办 ⇄ 倒计时）：原条目换成新类型的条目（保留创建时间 / 置顶），
+   *   绳上引用它的卡片原位换成新类型的卡片（沿用该类型原来的卡片外观）。
+   */
+  const submitCompose = useCallback(
+    (key: string, draft: ComposeDraft) => {
+      const ed = composersRef.current.find((c) => c.key === key);
+      setComposers((prev) => prev.filter((c) => c.key !== key));
       if (!ed) return;
-      if (!text.trim() && ed.creating) {
-        // 新建却没写内容：连卡片带便笺一起丢弃，不留垃圾
+      const o = ed.origin;
+      if (ed.creating && isBlankCompose(draft)) {
+        // 新建却什么都没填：连卡片带条目一起丢弃，不留垃圾
         removeItems([ed.cardId]);
-        setNotes((prev) => prev.filter((n) => n.id !== ed.noteId));
+        dropEntity(o);
         return;
       }
-      setNotes((prev) =>
-        prev.map((n) =>
-          n.id === ed.noteId ? { ...n, text, updatedAt: Date.now() } : n
+      const now = Date.now();
+      const title = draft.title.trim();
+      const todoFields = {
+        title,
+        text: draft.text,
+        startAt: draft.startAt,
+        endAt: draft.endAt,
+        repeat: draft.repeat,
+        remindStart: draft.remindStart,
+        remindEnd: draft.remindEnd,
+      };
+
+      if (draft.mode === o.kind) {
+        if (o.kind === "note") {
+          setNotes((prev) =>
+            prev.map((n) => (n.id === o.id ? { ...n, text: draft.text, updatedAt: now } : n))
+          );
+          setItems((prev) =>
+            prev.map((i) => (i.noteId === o.id ? { ...i, text: draft.text } : i))
+          );
+        } else if (o.kind === "todo") {
+          setTodos((prev) =>
+            prev.map((t) => (t.id === o.id ? { ...t, ...todoFields, updatedAt: now } : t))
+          );
+          setItems((prev) =>
+            prev.map((i) =>
+              i.todoId === o.id ? { ...i, name: title || tr("common.todo") } : i
+            )
+          );
+        } else {
+          setCountdowns((prev) =>
+            prev.map((c) =>
+              c.id === o.id
+                ? { ...c, title, text: draft.text, endAt: draft.endAt, updatedAt: now }
+                : c
+            )
+          );
+          setItems((prev) =>
+            prev.map((i) =>
+              i.countdownId === o.id ? { ...i, name: title || tr("common.countdown") } : i
+            )
+          );
+        }
+        return;
+      }
+
+      // ---- 形态转换 ----
+      const src =
+        o.kind === "note"
+          ? notesRef.current.find((x) => x.id === o.id)
+          : o.kind === "todo"
+            ? todosRef.current.find((x) => x.id === o.id)
+            : countdownsRef.current.find((x) => x.id === o.id);
+      const keep = { createdAt: src?.createdAt ?? now, pinned: src?.pinned, updatedAt: now };
+      dropEntity(o);
+      let patch: Partial<Item>;
+      if (draft.mode === "note") {
+        const id = nextNoteId();
+        setNotes((prev) => [{ id, text: draft.text, ...keep }, ...prev]);
+        patch = { kind: "note", noteId: id, text: draft.text, name: tr("common.note") };
+      } else if (draft.mode === "todo") {
+        const id = nextTodoId();
+        setTodos((prev) => [{ id, ...todoFields, done: false, ...keep }, ...prev]);
+        patch = { kind: "todo", todoId: id, name: title || tr("common.todo") };
+      } else {
+        const id = nextCountdownId();
+        setCountdowns((prev) => [
+          { id, title, text: draft.text, endAt: draft.endAt, ...keep },
+          ...prev,
+        ]);
+        patch = { kind: "countdown", countdownId: id, name: title || tr("common.countdown") };
+      }
+      const refField = o.kind === "note" ? "noteId" : o.kind === "todo" ? "todoId" : "countdownId";
+      setItems((prev) =>
+        prev.map((i) =>
+          i[refField] === o.id
+            ? {
+                ...i,
+                noteId: undefined,
+                todoId: undefined,
+                countdownId: undefined,
+                text: undefined,
+                ...patch,
+              }
+            : i
         )
       );
-      setItems((prev) =>
-        prev.map((i) => (i.noteId === ed.noteId ? { ...i, text } : i))
-      );
     },
-    [removeItems]
+    [dropEntity, removeItems]
   );
 
-  /** 关闭编辑窗：新建且一个字没写 → 连卡片带便笺丢弃，不留空壳 */
-  const closeEditor = useCallback(
-    (noteId: string, text: string) => {
-      const ed = editorsRef.current.find((e) => e.noteId === noteId);
-      setEditors((prev) => prev.filter((e) => e.noteId !== noteId));
-      if (ed?.creating && !text.trim()) {
+  /** 关闭编辑窗（× / Esc）：新建且什么都没填 → 连卡片带条目丢弃，不留空壳 */
+  const closeCompose = useCallback(
+    (key: string, draft: ComposeDraft) => {
+      const ed = composersRef.current.find((c) => c.key === key);
+      setComposers((prev) => prev.filter((c) => c.key !== key));
+      if (ed?.creating && isBlankCompose(draft)) {
         removeItems([ed.cardId]);
-        setNotes((prev) => prev.filter((n) => n.id !== ed.noteId));
+        dropEntity(ed.origin);
       }
     },
-    [removeItems]
+    [dropEntity, removeItems]
   );
 
   /** 笔记本右侧直接编辑：实时写回便笺与绳上卡片 */
@@ -1240,49 +1311,6 @@ export default function App() {
   );
 
   // ---------- 待办 ----------
-  /** 打勾：草稿写回待办与绳上所有引用它的卡片（卡片只存标题） */
-  const submitTodo = useCallback(
-    (todoId: string, draft: TodoDraft) => {
-      const ed = todoEditorsRef.current.find((e) => e.todoId === todoId);
-      setTodoEditors((prev) => prev.filter((e) => e.todoId !== todoId));
-      if (!ed) return;
-      if (!draft.title.trim() && !draft.text.trim() && ed.creating) {
-        // 新建却没写内容：连卡片带待办一起丢弃，不留垃圾
-        removeItems([ed.cardId]);
-        setTodos((prev) => prev.filter((t) => t.id !== ed.todoId));
-        return;
-      }
-      setTodos((prev) =>
-        prev.map((t) =>
-          t.id === ed.todoId
-            ? { ...t, ...draft, title: draft.title.trim(), updatedAt: Date.now() }
-            : t
-        )
-      );
-      setItems((prev) =>
-        prev.map((i) =>
-          i.todoId === ed.todoId
-            ? { ...i, name: draft.title.trim() || tr("common.todo") }
-            : i
-          )
-        );
-    },
-    [removeItems]
-  );
-
-  /** 关闭编辑窗：新建且一字未写 → 连卡片带待办丢弃，不留空壳 */
-  const closeTodoEditor = useCallback(
-    (todoId: string, draft: TodoDraft) => {
-      const ed = todoEditorsRef.current.find((e) => e.todoId === todoId);
-      setTodoEditors((prev) => prev.filter((e) => e.todoId !== todoId));
-      if (ed?.creating && !draft.title.trim() && !draft.text.trim()) {
-        removeItems([ed.cardId]);
-        setTodos((prev) => prev.filter((t) => t.id !== ed.todoId));
-      }
-    },
-    [removeItems]
-  );
-
   /** 完成 / 取消完成：完成后取消置顶（已完成的待办不置顶） */
   const toggleTodoDone = useCallback((todoId: string) => {
     setTodos((prev) =>
@@ -1375,61 +1403,6 @@ export default function App() {
 
   /** 待办编辑结束（失焦）：刷新修改时间 */
   // ---------- 倒计时 ----------
-  /** 打勾：草稿写回倒计时与绳上所有引用它的卡片（卡片只存标题） */
-  const submitCountdown = useCallback(
-    (countdownId: string, draft: CountdownDraft) => {
-      const ed = countdownEditorsRef.current.find((e) => e.countdownId === countdownId);
-      setCountdownEditors((prev) => prev.filter((e) => e.countdownId !== countdownId));
-      if (!ed) return;
-      if (
-        !draft.title.trim() &&
-        !draft.text.trim() &&
-        !draft.endAt &&
-        ed.creating
-      ) {
-        // 新建却什么都没填：连卡片带倒计时一起丢弃，不留垃圾
-        removeItems([ed.cardId]);
-        setCountdowns((prev) => prev.filter((c) => c.id !== ed.countdownId));
-        return;
-      }
-      setCountdowns((prev) =>
-        prev.map((c) =>
-          c.id === ed.countdownId
-            ? { ...c, ...draft, title: draft.title.trim(), updatedAt: Date.now() }
-            : c
-        )
-      );
-      setItems((prev) =>
-        prev.map((i) =>
-          i.countdownId === ed.countdownId
-            ? { ...i, name: draft.title.trim() || tr("common.countdown") }
-            : i
-          )
-        );
-    },
-    [removeItems]
-  );
-
-  /** 关闭编辑窗：新建且一个字没填 → 连卡片带倒计时丢弃，不留空壳 */
-  const closeCountdownEditor = useCallback(
-    (countdownId: string, draft: CountdownDraft) => {
-      const ed = countdownEditorsRef.current.find((e) => e.countdownId === countdownId);
-      setCountdownEditors((prev) =>
-        prev.filter((e) => e.countdownId !== countdownId)
-      );
-      if (
-        ed?.creating &&
-        !draft.title.trim() &&
-        !draft.text.trim() &&
-        !draft.endAt
-      ) {
-        removeItems([ed.cardId]);
-        setCountdowns((prev) => prev.filter((c) => c.id !== ed.countdownId));
-      }
-    },
-    [removeItems]
-  );
-
   /** 置顶 / 取消置顶 */
   const togglePinCountdown = useCallback((countdownId: string) => {
     setCountdowns((prev) =>
@@ -1484,8 +1457,8 @@ export default function App() {
         .filter((i) => i.countdownId === countdownId)
         .map((i) => i.id);
       if (ids.length > 0) removeItems(ids);
-      setCountdownEditors((prev) =>
-        prev.filter((e) => e.countdownId !== countdownId)
+      setComposers((prev) =>
+        prev.filter((c) => c.key !== composeKey({ kind: "countdown", id: countdownId }))
       );
       setCountdowns((prev) => prev.filter((x) => x.id !== countdownId));
     },
@@ -1526,16 +1499,70 @@ export default function App() {
         notes,
         todos,
         countdowns,
-        hideEntry,
-        hideCamera
+        hideEntry
       )
       .catch(console.error);
-  }, [items, notes, todos, countdowns, hideEntry, hideCamera]);
+  }, [items, notes, todos, countdowns, hideEntry]);
 
   // ---------- 菜单 ----------
+  /** 多选另存为：文件类卡片复制到所选文件夹，便笺 / 待办 / 倒计时落成 txt（卡片保留在绳上） */
+  const saveGroup = async (group: Item[]) => {
+    if (group.some((i) => i.kind === "folder")) {
+      const ok = await confirm(tr("menu.confirmSaveAll"), {
+        title: tr("menu.saveAs"),
+        kind: "warning",
+      });
+      if (!ok) return;
+    }
+    const folder = await openDialog({ directory: true, title: tr("menu.chooseFolder") });
+    if (typeof folder !== "string" || !folder) return;
+    try {
+      const textItems = group.filter(
+        (i) => i.kind === "note" || i.kind === "todo" || i.kind === "countdown",
+      );
+      const noteFiles: NoteFile[] = textItems.map((i, idx) => {
+        const text = itemText(i);
+        return { name: noteFileName(text, idx + 1), text };
+      });
+      const saved = await api.saveToFolder(
+        group.filter((i) => !textItems.includes(i)).map((i) => i.path),
+        folder,
+        noteFiles,
+      );
+      clearSelection();
+      showToast(tr("menu.savedTo", { path: saved }));
+    } catch (err) {
+      console.error(err);
+      showToast(tr("menu.saveFailed"));
+    }
+  };
+
   const openCardMenu = (e: React.MouseEvent, item: Item) => {
     e.preventDefault();
     e.stopPropagation();
+    // 右键的是多选中的一张：只给批量操作
+    const group = selectedGroup(item);
+    if (group) {
+      setMenu({
+        x: e.clientX,
+        y: e.clientY,
+        items: [
+          { label: tr("menu.saveAs"), onClick: () => void saveGroup(group) },
+          { label: tr("menu.deselect"), onClick: clearSelection },
+          {
+            label: tr("menu.takeDown"),
+            danger: true,
+            onClick: () => {
+              removeItems(group.map((i) => i.id));
+              clearSelection();
+            },
+          },
+        ],
+      });
+      return;
+    }
+    // 右键未选中的卡片：退出多选，按单张处理
+    clearSelection();
     // 当前卡片在绳子上的位置（左侧 / 右侧是否有其他卡片）
     const idx = items.findIndex((i) => i.id === item.id);
     const leftIds = items.slice(0, idx).map((i) => i.id);
@@ -1773,12 +1800,7 @@ export default function App() {
   // ---------- 布局（滚轮像素级回看，scrollPx=0 时最新卡片靠右） ----------
   // 入口卡片常驻绳尾：与普通卡片共用同一套布局（可见数 / 滚动 / 折叠堆叠）。
   // 「隐藏入口卡片」勾选后从布局中摘除——不占容量、不渲染、不进命中区
-  // 「隐藏相机卡片」同理；相机卡片排在入口卡片左侧
-  const allItems = [
-    ...items,
-    ...(hideCamera ? [] : [cameraItem]),
-    ...(hideEntry ? [] : [entryItem]),
-  ];
+  const allItems = [...items, ...(hideEntry ? [] : [entryItem])];
   const capacity = visibleCapacity(allItems, width, size);
   const visCount = Math.min(allItems.length, capacity);
   const maxScroll = Math.max(0, allItems.length - visCount);
@@ -1873,24 +1895,7 @@ export default function App() {
     [createNote, stopEntryClick]
   );
 
-  // 入口卡片中图（待办）：新建待办 —— 挂一张卡片 + 弹出编辑窗
-  const onTodoEntryClick = useCallback(
-    (e: React.MouseEvent) => {
-      stopEntryClick(e);
-      createTodo();
-    },
-    [createTodo, stopEntryClick]
-  );
-
-  const onCountdownEntryClick = useCallback(
-    (e: React.MouseEvent) => {
-      stopEntryClick(e);
-      createCountdown();
-    },
-    [createCountdown, stopEntryClick]
-  );
-
-  // 入口卡片右图（笔记本）：打开便笺管理器
+  // 入口卡片左下（笔记本）：打开便笺管理器
   const onNotebookEntryClick = useCallback(
     (e: React.MouseEvent) => {
       stopEntryClick(e);
@@ -1900,7 +1905,16 @@ export default function App() {
     [bringToFront, stopEntryClick]
   );
 
-  // 相机卡片：收起绳子（条带窗口由 Rust 立即撤掉，不入镜）后开始区域截图；
+  // 入口卡片右下（说明文档）：弹出使用说明
+  const onHelpEntryClick = useCallback(
+    (e: React.MouseEvent) => {
+      stopEntryClick(e);
+      setHelpOpen(true);
+    },
+    [stopEntryClick]
+  );
+
+  // 入口卡片右上（截图）：收起绳子（条带窗口由 Rust 立即撤掉，不入镜）后开始区域截图；
   // 框选确认后截图经 clip-new 挂上绳子并唤出
   const onCameraClick = useCallback(
     (e: React.MouseEvent) => {
@@ -1947,6 +1961,15 @@ export default function App() {
 
   // ---------- 夹子拖拽重排（沿绳左右换位） ----------
   const startReorder = useCallback((e: React.PointerEvent, item: Item) => {
+    const group = selectedGroup(item);
+    if (group) {
+      setReordering(true);
+      setGroupMove({ ids: group.map((i) => i.id), mx: e.clientX, my: e.clientY });
+      // 卡片堆跟随鼠标、不在命中区内：拖动期间强制窗口可交互，避免穿透丢事件
+      invoke("set_capture_override", { on: true }).catch(() => {});
+      window.dispatchEvent(new CustomEvent("card-drag-start"));
+      return;
+    }
     // 标记重排会话：卡片自身的「拖出为文件/文字」逻辑看到此标记即让路，
     // 否则重排中指针掠过其它卡片会把它们误发起原生拖拽（拖影变成别人的图）
     setReordering(true);
@@ -1960,6 +1983,54 @@ export default function App() {
     setReorder(null);
     window.dispatchEvent(new CustomEvent("card-drag-end"));
   }, []);
+
+  /** 鼠标 x 对应的插入缝：allItems 下标（插到该下标之前）+ 缝在屏幕上的 x */
+  const gapAt = useCallback((mx: number) => {
+    const L = reorderLayoutRef.current;
+    const count = Math.min(allItemsRef.current.length, L.shownCount);
+    if (count <= 0) return null;
+    const fx = mx + L.shiftPx;
+    let j = 0;
+    let best = Infinity;
+    for (let k = 0; k < count; k++) {
+      const d = Math.abs(L.centers[k] - fx);
+      if (d < best) {
+        best = d;
+        j = k;
+      }
+    }
+    const after = fx > L.centers[j];
+    const nb = after ? j + 1 : j - 1;
+    const half = nb >= 0 && nb < count ? Math.abs(L.centers[nb] - L.centers[j]) / 2 : 40;
+    return {
+      gap: L.start + j + (after ? 1 : 0),
+      x: L.centers[j] + (after ? half : -half) - L.shiftPx,
+    };
+  }, []);
+
+  const endGroupMove = useCallback(
+    (commit: boolean) => {
+      const gm = groupMoveRef.current;
+      setReordering(false);
+      if (!gm) return;
+      groupMoveRef.current = null;
+      setGroupMove(null);
+      invoke("set_capture_override", { on: !!menuRef.current }).catch(() => {});
+      window.dispatchEvent(new CustomEvent("card-drag-end"));
+      const g = commit ? gapAt(gm.mx) : null;
+      if (!g) return;
+      const ids = new Set(gm.ids);
+      setItems((prev) => {
+        const group = prev.filter((i) => ids.has(i.id));
+        const rest = prev.filter((i) => !ids.has(i.id));
+        // 落点之前的未选卡片数 = 卡片组在剩余卡片中的插入位置（绳尾入口卡片不在 items 里）
+        const pos = prev.slice(0, Math.min(g.gap, prev.length)).filter((i) => !ids.has(i.id)).length;
+        const next = [...rest.slice(0, pos), ...group, ...rest.slice(pos)];
+        return next.every((it, k) => it === prev[k]) ? prev : next;
+      });
+    },
+    [gapAt],
+  );
 
   const moveReorder = useCallback((mx: number) => {
     const ro = reorderRef.current;
@@ -1999,6 +2070,16 @@ export default function App() {
 
   useEffect(() => {
     const onMove = (e: PointerEvent) => {
+      if (groupMoveRef.current) {
+        // 条带外松开左键收不到 pointerup：以 buttons 位兜底结束（视为放下）
+        if ((e.buttons & 1) === 0) {
+          endGroupMove(true);
+          return;
+        }
+        const { clientX: mx, clientY: my } = e;
+        setGroupMove((prev) => (prev ? { ...prev, mx, my } : prev));
+        return;
+      }
       if (!reorderRef.current) return;
       // 条带外松开左键收不到 pointerup：以 buttons 位兜底结束
       if ((e.buttons & 1) === 0) {
@@ -2007,16 +2088,29 @@ export default function App() {
       }
       moveReorder(e.clientX);
     };
-    const onUp = () => endReorder();
+    const onUp = (e: PointerEvent) => {
+      const gm = groupMoveRef.current;
+      if (gm) {
+        // 以松手位置为落点；pointercancel 视为取消
+        groupMoveRef.current = { ...gm, mx: e.clientX, my: e.clientY };
+        endGroupMove(e.type === "pointerup");
+      } else endReorder();
+    };
+    // Esc：取消多选移动（卡片保持原位）
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && groupMoveRef.current) endGroupMove(false);
+    };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onUp);
+    window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
+      window.removeEventListener("keydown", onKey);
     };
-  }, [moveReorder, endReorder]);
+  }, [moveReorder, endReorder, endGroupMove]);
 
   // ---------- 命中区上报 ----------
   useEffect(() => {
@@ -2044,8 +2138,6 @@ export default function App() {
       // 入口卡片：与便笺卡片同宽、同口径算命中区
       const entryW = entryCardWidth(size) * WIDE_DOCK_MAX + 16;
       const entryH = 26 + entryCardHeight(size) * WIDE_DOCK_MAX + 36;
-      const cameraW = cameraCardWidth(size) * WIDE_DOCK_MAX + 16;
-      const cameraH = 26 + cameraCardHeight(size) * WIDE_DOCK_MAX + 36;
       for (const v of visibleItems) {
         const cx = centers[v.i] - shiftPx;
         const y = ropeY(cx, width) - PIN_ABOVE;
@@ -2058,8 +2150,6 @@ export default function App() {
                 ? countdownW
                 : v.item.kind === "entry"
                   ? entryW
-                  : v.item.kind === "camera"
-                  ? cameraW
                   : // 图片卡：卡宽按图片宽高比变化（上限 2 倍），命中区跟实际宽度走
                     v.item.kind === "image"
                     ? Math.round(itemWidth(v.item, size) * DOCK_MAX + 16)
@@ -2073,8 +2163,6 @@ export default function App() {
                 ? countdownH
                 : v.item.kind === "entry"
                   ? entryH
-                  : v.item.kind === "camera"
-                  ? cameraH
                   : cardH;
         rects.push([cx - w / 2, y - 4, w, h]);
       }
@@ -2109,7 +2197,6 @@ export default function App() {
     dlgRects,
     reminderRect,
     hideEntry,
-    hideCamera,
   ]);
 
   // ---------- 卡片悬停放大 ----------
@@ -2177,7 +2264,7 @@ export default function App() {
     }));
     applyDock();
     applyHover(); // 布局变化 / 隐藏：悬停态同步重置
-  }, [items, width, size, scrollPx, revealed, hideEntry, hideCamera, applyDock, applyHover]);
+  }, [items, width, size, scrollPx, revealed, hideEntry, applyDock, applyHover]);
 
   useEffect(() => {
     const un = listen<[number, number] | null>("panel-mouse", (e) => {
@@ -2236,17 +2323,7 @@ export default function App() {
               )
             : slotX;
         // 便笺管理入口卡片：常驻绳尾，只响应点击（无右键 / 拖动 / 取下）
-        return item.kind === "camera" ? (
-          <CameraCard
-            key={item.id}
-            width={width}
-            size={size}
-            x={x}
-            tilt={item.tilt}
-            zIndex={entryZ}
-            onShot={onCameraClick}
-          />
-        ) : item.kind === "entry" ? (
+        return item.kind === "entry" ? (
           <EntryCard
             key={item.id}
             width={width}
@@ -2255,9 +2332,9 @@ export default function App() {
             tilt={item.tilt}
             zIndex={entryZ}
             onNote={onNoteEntryClick}
-            onTodo={onTodoEntryClick}
+            onShot={onCameraClick}
             onNotebook={onNotebookEntryClick}
-            onCountdown={onCountdownEntryClick}
+            onHelp={onHelpEntryClick}
           />
         ) : item.kind === "note" ? (
           <NoteCard
@@ -2335,38 +2412,39 @@ export default function App() {
           />
         );
       })}
+      {groupMove &&
+        (() => {
+          const g = gapAt(groupMove.mx);
+          const ids = new Set(groupMove.ids);
+          return (
+            <>
+              {/* 落点提示：绳上插入缝处的竖线 */}
+              {g && (
+                <div
+                  className="group-drop-mark"
+                  style={{ left: g.x, top: ropeY(g.x, width) - PIN_ABOVE }}
+                />
+              )}
+              <GroupGhost
+                items={items.filter((i) => ids.has(i.id))}
+                x={groupMove.mx}
+                y={groupMove.my}
+                size={size}
+              />
+            </>
+          );
+        })()}
       <ContextMenu menu={menu} onClose={() => setMenu(null)} />
-      {editors.map((ed) => (
-        <NoteEditor
-          key={ed.noteId}
-          initial={ed.text}
-          onRect={editorRectFor(ed.noteId)}
-          onSubmit={(t) => submitNote(ed.noteId, t)}
-          onClose={(t) => closeEditor(ed.noteId, t)}
-          z={zMap[editorKey(ed.noteId)] ?? 0}
-          onFocus={() => bringToFront(editorKey(ed.noteId))}
-        />
-      ))}
-      {todoEditors.map((ed) => (
-        <TodoEditor
-          key={ed.todoId}
-          initial={ed.draft}
-          onRect={editorRectFor(`todo-${ed.todoId}`)}
-          onSubmit={(d) => submitTodo(ed.todoId, d)}
-          onClose={(d) => closeTodoEditor(ed.todoId, d)}
-          z={zMap[todoEditorKey(ed.todoId)] ?? 0}
-          onFocus={() => bringToFront(todoEditorKey(ed.todoId))}
-        />
-      ))}
-      {countdownEditors.map((ed) => (
-        <CountdownEditor
-          key={ed.countdownId}
-          initial={ed.draft}
-          onRect={editorRectFor(`countdown-${ed.countdownId}`)}
-          onSubmit={(d) => submitCountdown(ed.countdownId, d)}
-          onClose={(d) => closeCountdownEditor(ed.countdownId, d)}
-          z={zMap[countdownEditorKey(ed.countdownId)] ?? 0}
-          onFocus={() => bringToFront(countdownEditorKey(ed.countdownId))}
+      {composers.map((ed) => (
+        <ComposeEditor
+          key={ed.key}
+          id={ed.key.replace(/[^\w-]/g, "-")}
+          initial={ed.initial}
+          onRect={composeRectFor(ed.key)}
+          onSubmit={(d) => submitCompose(ed.key, d)}
+          onClose={(d) => closeCompose(ed.key, d)}
+          z={zMap[ed.key] ?? 0}
+          onFocus={() => bringToFront(ed.key)}
         />
       ))}
       {notebookOpen && (

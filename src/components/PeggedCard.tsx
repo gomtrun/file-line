@@ -7,6 +7,7 @@ import { photoMaxHeight, ropeY, ROPE_TOP, PIN_ABOVE, SizeKey, itemWidth, REVEAL_
 import { api } from "../api";
 import { startDrag } from "@crabnebula/tauri-plugin-drag";
 import { isReordering } from "../reorderGuard";
+import { dragGroup, handleSelectClick, selectedGroup, useIsSelected } from "../selection";
 import type { Item } from "../types";
 
 interface Props {
@@ -30,6 +31,7 @@ export default function PeggedCard({ item, width, size, x, onContextMenu, onRemo
   const lastClickT = useRef(0);
   const downPt = useRef<{ x: number; y: number; t: number; path: string } | null>(null);
   const dragStarted = useRef(false);
+  const selected = useIsSelected(item.id);
 
   // 卡宽：图片卡按宽高比变化（上限 2 倍），其余按类型
   const cw = itemWidth(item, size);
@@ -121,11 +123,16 @@ export default function PeggedCard({ item, width, size, x, onContextMenu, onRemo
       // 以文件形式拖出（聊天窗口 / 编辑器）。系统标准拖拽会话
       // （beginDraggingSession，同 Tendedero），不要求应用前台，
       // 后台发起照常工作；放到聊天窗口后目标应用自行接管前台。
+      // 拖的是多选中的一张：被选卡片一起拖出
+      const group = selectedGroup(item);
       void (async () => {
-        startDrag({
-          item: [item.path],
-          icon: icon ?? "",
-        }).finally(() => {
+        (group
+          ? dragGroup(group)
+          : startDrag({
+              item: [item.path],
+              icon: icon ?? "",
+            })
+        ).finally(() => {
           setDragging(false);
           downPt.current = null;
           window.dispatchEvent(new CustomEvent("card-drag-end"));
@@ -141,6 +148,12 @@ export default function PeggedCard({ item, width, size, x, onContextMenu, onRemo
     if (e.button !== 0) return;
     const now = performance.now();
     if (now - d.t > 600) return; // 长按忽略
+    // Ctrl / ⌘ + 单击：切换多选，不复制
+    if (handleSelectClick(e, item.id)) {
+      lastClickT.current = 0;
+      window.clearTimeout(clickTimer.current);
+      return;
+    }
     // 双击（PointerEvent.detail 恒为 0，须自行计时）：两次弹起间隔 < 300ms
     if (now - lastClickT.current < 300) {
       lastClickT.current = 0;
@@ -161,6 +174,7 @@ export default function PeggedCard({ item, width, size, x, onContextMenu, onRemo
       className={
         "pegged-slot" +
         (dragging ? " dragging" : "") +
+        (selected ? " selected" : "") +
         (falling ? " falling" : "") +
         (reorder ? " reordering" : "")
       }

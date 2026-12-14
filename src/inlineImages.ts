@@ -13,26 +13,32 @@ const IMAGE_MARK_RE = /!\[([^\]\n]*)\]\((data:image\/[a-zA-Z0-9.+-]+;base64,[A-Z
 /** 说明末尾的显示尺寸：`说明|宽%` 或 `说明|宽%x宽高比`。
  *  宽度按所在容器宽度的百分比记（弹窗缩放 / 绳上卡片里都按比例跟随）；
  *  只有宽度时高度按原图比例，带宽高比时按该比例拉伸 */
-const SIZE_RE = /^(.*)\|(\d{1,3}(?:\.\d+)?)%(?:x(\d{1,3}(?:\.\d+)?))?$/;
+// Markdown 序列化可能把 | 转义成 \|，两种都认
+const SIZE_RE = /^(.*?)\\?\|(\d{1,3}(?:\.\d+)?)%(?:x(\d{1,3}(?:\.\d+)?))?$/;
 
 /** 显示尺寸：pct 宽度百分比（1~100），ratio 宽高比（无 = 原图比例） */
 export type ImageSize = { pct?: number; ratio?: number };
 
 const round = (v: number, n: number) => Number(v.toFixed(n));
 
-/** 生成图片标记（说明里的 ] | 与换行会破坏标记，去掉） */
-export function imageMark(src: string, alt: string, size?: ImageSize): string {
+/** 图片说明 + 显示尺寸后缀（说明里的 ] | 与换行会破坏标记，去掉） */
+export function altWithSize(alt: string, size?: ImageSize): string {
   let tail = "";
   if (size?.pct && size.pct > 0 && size.pct < 100) {
     tail = `|${round(size.pct, 1)}%` + (size.ratio && size.ratio > 0 ? `x${round(size.ratio, 3)}` : "");
   } else if (size?.pct && size.ratio) {
     tail = `|100%x${round(size.ratio, 3)}`;
   }
-  return `![${alt.replace(/[\]\n|]/g, "")}${tail}](${src})`;
+  return `${alt.replace(/[\]\n|\\]/g, "")}${tail}`;
+}
+
+/** 生成图片标记 */
+export function imageMark(src: string, alt: string, size?: ImageSize): string {
+  return `![${altWithSize(alt, size)}](${src})`;
 }
 
 /** 拆出说明与显示尺寸 */
-function parseAlt(raw: string): { alt: string } & ImageSize {
+export function parseAlt(raw: string): { alt: string } & ImageSize {
   const m = SIZE_RE.exec(raw);
   if (!m) return { alt: raw };
   const pct = Math.min(100, Number(m[2]) || 0) || undefined;

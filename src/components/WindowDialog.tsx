@@ -28,6 +28,13 @@ interface Props {
   bodyClassName?: string;
   /** 允许拖拽四个角缩放；尺寸按 id 记在 localStorage */
   resizable?: boolean;
+  /**
+   * 左侧额外宽度（侧边面板）：弹窗向左长出这么宽，主内容区位置不动。
+   * width / 缩放记录的尺寸都只算主内容区，不含这部分
+   */
+  leftExtra?: number;
+  /** 缩放尺寸的记忆 key（默认同 id；同类弹窗多开时共用一份尺寸） */
+  sizeId?: string;
 }
 
 type Corner = "tl" | "tr" | "bl" | "br";
@@ -66,11 +73,14 @@ export default function WindowDialog({
   closeOnOutside,
   bodyClassName,
   resizable,
+  leftExtra = 0,
+  sizeId,
 }: Props) {
+  const sid = sizeId ?? id;
   const { t } = useTranslation();
   // 尺寸：h = null 表示高度随内容；缩放过（或有记录）后固定宽高
   const [size, setSize] = useState<{ w: number; h: number | null }>(() => {
-    const saved = resizable ? loadSize(id) : null;
+    const saved = resizable ? loadSize(sid) : null;
     return saved ?? { w: width, h: null };
   });
   // 正在拖拽的角（拖拽中保持该角图标可见）
@@ -84,10 +94,13 @@ export default function WindowDialog({
     w0: number;
     h0: number;
   } | null>(null);
+  // pos.x 是主内容区左缘（不含左侧额外宽度），侧边面板展开 / 收起时主区原地不动
   const [pos, setPos] = useState(() => ({
-    x: Math.max(8, Math.round((window.innerWidth - size.w) / 2)),
+    x: Math.max(8, Math.round((window.innerWidth - size.w - leftExtra) / 2)) + leftExtra,
     y: 80,
   }));
+  const extraRef = useRef(leftExtra);
+  extraRef.current = leftExtra;
   const dragRef = useRef<{ sx: number; sy: number; ox: number; oy: number } | null>(
     null
   );
@@ -111,7 +124,7 @@ export default function WindowDialog({
     if (dragRef.current) return;
     report();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pos, size]);
+  }, [pos, size, leftExtra]);
 
   // 卸载：撤销本弹窗的命中区（多个弹窗可同时打开，各自上报各自的矩形）
   useEffect(() => {
@@ -130,7 +143,7 @@ export default function WindowDialog({
       const viewH = useScreen ? window.screen.height : window.innerHeight;
       const w = card?.offsetWidth || width;
       setPos({
-        x: Math.max(8, Math.round((window.innerWidth - w) / 2)),
+        x: Math.max(8, Math.round((window.innerWidth - w) / 2)) + extraRef.current,
         y: Math.max(8, Math.round((viewH - h) / 2)),
       });
     };
@@ -169,7 +182,7 @@ export default function WindowDialog({
     const card = document.getElementById(id);
     if (!card) return;
     const r = card.getBoundingClientRect();
-    dragRef.current = { sx: e.clientX, sy: e.clientY, ox: r.left, oy: r.top };
+    dragRef.current = { sx: e.clientX, sy: e.clientY, ox: r.left + leftExtra, oy: r.top };
     movedRef.current = true;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   };
@@ -178,7 +191,10 @@ export default function WindowDialog({
     const card = document.getElementById(id);
     if (!d || !card) return;
     setPos({
-      x: Math.max(8, Math.min(window.innerWidth - card.offsetWidth - 8, d.ox + e.clientX - d.sx)),
+      x: Math.max(
+        8 + leftExtra,
+        Math.min(window.innerWidth - card.offsetWidth - 8 + leftExtra, d.ox + e.clientX - d.sx)
+      ),
       y: Math.max(4, Math.min(window.innerHeight - card.offsetHeight - 8, d.oy + e.clientY - d.sy)),
     });
   };
@@ -200,9 +216,10 @@ export default function WindowDialog({
       corner,
       sx: e.clientX,
       sy: e.clientY,
-      x0: r.left,
+      // 只缩放主内容区：左侧额外宽度固定不变
+      x0: r.left + leftExtra,
       y0: r.top,
-      w0: r.width,
+      w0: r.width - leftExtra,
       h0: r.height,
     };
     movedRef.current = true; // 用户摆弄过，窗口 resize 时不再自动居中
@@ -221,7 +238,7 @@ export default function WindowDialog({
     const left = d.corner === "tl" || d.corner === "bl"; // 左侧两角：右边缘固定
     const top = d.corner === "tl" || d.corner === "tr"; // 上侧两角：下边缘固定
     // 宽：左角往左拖变宽，右角往右拖变宽；钳到最小值与可视区内
-    const maxW = left ? d.x0 + d.w0 - 8 : window.innerWidth - d.x0 - 8;
+    const maxW = left ? d.x0 + d.w0 - leftExtra - 8 : window.innerWidth - d.x0 - 8;
     const maxH = top ? d.y0 + d.h0 - 4 : window.innerHeight - d.y0 - 8;
     const w = Math.round(Math.max(MIN_W, Math.min(maxW, left ? d.w0 - dx : d.w0 + dx)));
     const h = Math.round(Math.max(MIN_H, Math.min(maxH, top ? d.h0 - dy : d.h0 + dy)));
@@ -239,7 +256,7 @@ export default function WindowDialog({
     setSize((s) => {
       if (s.h != null) {
         try {
-          localStorage.setItem(sizeKey(id), JSON.stringify({ w: s.w, h: s.h }));
+          localStorage.setItem(sizeKey(sid), JSON.stringify({ w: s.w, h: s.h }));
         } catch {
           /* 存不下就算了 */
         }
@@ -250,7 +267,7 @@ export default function WindowDialog({
   // 双击角落：恢复默认尺寸（高度随内容）
   const onResizeReset = () => {
     try {
-      localStorage.removeItem(sizeKey(id));
+      localStorage.removeItem(sizeKey(sid));
     } catch {
       /* ignore */
     }
@@ -279,9 +296,9 @@ export default function WindowDialog({
         }
         id={id}
         style={{
-          left: pos.x,
+          left: Math.max(8, pos.x - leftExtra),
           top: pos.y,
-          width: size.w,
+          width: size.w + leftExtra,
           ...(size.h != null ? { height: size.h } : {}),
         }}
         // 按下即置顶（多个弹窗各占一个层级，点谁谁在上面）
