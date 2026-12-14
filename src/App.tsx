@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow, LogicalSize, currentMonitor } from "@tauri-apps/api/window";
-import { confirm, open as openDialog } from "@tauri-apps/plugin-dialog";
+import { confirm, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import Rope from "./components/Rope";
 import PeggedCard from "./components/PeggedCard";
 import NoteCard from "./components/NoteCard";
@@ -1010,6 +1010,40 @@ export default function App() {
     [addItem],
   );
 
+  // 图片卡片「编辑」完成：合成结果另存进 inbox（原文件不动），卡片原位换成新图
+  useEffect(() => {
+    const un = listen<{ token: string; src: string }>("image-edited", async (e) => {
+      const { token, src } = e.payload;
+      if (!token.startsWith("card:") || !src.startsWith("data:image/")) return;
+      const id = token.slice(5);
+      const item = itemsRef.current.find((i) => i.id === id);
+      if (!item) return;
+      try {
+        const path = await api.saveEditedImage(src, item.name);
+        let thumb;
+        try {
+          thumb = await api.makeThumb(path, 320);
+          if (thumb.error) thumb = undefined;
+        } catch {
+          thumb = undefined;
+        }
+        const name = path.split(/[\\/]/).pop() || path;
+        setItems((prev) =>
+          prev.map((i) =>
+            i.id === id ? { ...i, path, name, thumb: thumb ?? i.thumb, source: "clip" } : i,
+          ),
+        );
+        showToast(i18next.t("menu.edited"));
+      } catch (err) {
+        console.error(err);
+        showToast(i18next.t("menu.saveFailed"));
+      }
+    });
+    return () => {
+      void un.then((f) => f());
+    };
+  }, [showToast]);
+
   // ---------- 取下卡片（掉落动画） ----------
   const [fallingIds, setFallingIds] = useState<string[]>([]);
 
@@ -1537,6 +1571,44 @@ export default function App() {
     }
   };
 
+  /** 图片卡片「编辑」：在查看 / 标注窗口（与截图同款工具栏）里二次编辑，完成后经 image-edited 回传 */
+  const editImageCard = async (item: Item) => {
+    try {
+      const url = await api.readImageDataUrl(item.path);
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      await api.openImageViewer(
+        url,
+        img.naturalWidth,
+        img.naturalHeight,
+        tr("ed.editTitle"),
+        `card:${item.id}`,
+      );
+    } catch (err) {
+      console.error(err);
+      showToast(tr("menu.editFailed"));
+    }
+  };
+
+  /** 单张另存为：系统保存对话框（默认原文件名）→ 复制过去 */
+  const saveOneAs = async (item: Item) => {
+    const ext = item.name.includes(".") ? item.name.split(".").pop()! : "";
+    const dst = await saveDialog({
+      title: tr("menu.saveAs"),
+      defaultPath: item.name,
+      filters: ext ? [{ name: ext.toUpperCase(), extensions: [ext] }] : undefined,
+    });
+    if (!dst) return;
+    try {
+      await api.copyFile(item.path, dst);
+      showToast(tr("menu.savedTo", { path: dst }));
+    } catch (err) {
+      console.error(err);
+      showToast(tr("menu.saveFailed"));
+    }
+  };
+
   const openCardMenu = (e: React.MouseEvent, item: Item) => {
     e.preventDefault();
     e.stopPropagation();
@@ -1612,6 +1684,10 @@ export default function App() {
                 label: tr("menu.open"),
                 onClick: () => api.openPath(item.path).catch(console.error),
               },
+              // 图片卡片：用截图同款标注工具栏二次编辑
+              ...(item.kind === "image"
+                ? [{ label: tr("menu.editImage"), onClick: () => void editImageCard(item) }]
+                : []),
               // 仅拖拽进入的文件展示（剪贴板落地的是临时文件，定位无意义）
               ...(item.source === "drag"
                 ? [
@@ -1656,6 +1732,10 @@ export default function App() {
             ]
           : []),
         { separator: true },
+        // 图片卡片：单张另存为（在「全部另存为」上方）
+        ...(item.kind === "image"
+          ? [{ label: tr("menu.saveAs"), onClick: () => void saveOneAs(item) }]
+          : []),
         {
           label: tr("menu.saveAll"),
           disabled: items.length === 0,
@@ -1886,7 +1966,7 @@ export default function App() {
     [cancelHide]
   );
 
-  // 入口卡片左图（便笺）：新建便笺 —— 挂一张卡片 + 弹出编辑窗
+  // 入口卡片右上（便笺）：新建便笺 —— 挂一张卡片 + 弹出编辑窗
   const onNoteEntryClick = useCallback(
     (e: React.MouseEvent) => {
       stopEntryClick(e);
@@ -1895,7 +1975,7 @@ export default function App() {
     [createNote, stopEntryClick]
   );
 
-  // 入口卡片左下（笔记本）：打开便笺管理器
+  // 入口卡片右中（笔记本）：打开便笺管理器
   const onNotebookEntryClick = useCallback(
     (e: React.MouseEvent) => {
       stopEntryClick(e);
@@ -1905,7 +1985,7 @@ export default function App() {
     [bringToFront, stopEntryClick]
   );
 
-  // 入口卡片右下（说明文档）：弹出使用说明
+  // 入口卡片右下（使用说明）：弹出使用说明
   const onHelpEntryClick = useCallback(
     (e: React.MouseEvent) => {
       stopEntryClick(e);
@@ -1914,7 +1994,7 @@ export default function App() {
     [stopEntryClick]
   );
 
-  // 入口卡片右上（截图）：收起绳子（条带窗口由 Rust 立即撤掉，不入镜）后开始区域截图；
+  // 入口卡片左侧（截图）：收起绳子（条带窗口由 Rust 立即撤掉，不入镜）后开始区域截图；
   // 框选确认后截图经 clip-new 挂上绳子并唤出
   const onCameraClick = useCallback(
     (e: React.MouseEvent) => {
@@ -2235,7 +2315,7 @@ export default function App() {
     for (const s of slotsRef.current) {
       const card = s.el.querySelector<HTMLElement>(".card");
       if (card) card.classList.toggle("hook-hover", hit(card));
-      // 入口卡片：左右两张图各自判定（移入哪张放大哪张）
+      // 入口卡片：四个气泡各自判定（移入哪张放大哪张）
       s.el.querySelectorAll<HTMLElement>(".entry-img-btn").forEach((btn) => {
         btn.classList.toggle("hook-hover", hit(btn));
       });

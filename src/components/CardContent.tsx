@@ -6,13 +6,13 @@ import { stripImages } from "../inlineImages";
 // 保证两种场景下的卡片视觉完全一致。
 export default function CardContent({ item }: { item: Item }) {
   const t = i18next.t;
-  // 便笺管理入口卡片（折叠堆叠里的预览）：左右两张小图
+  // 便笺管理入口卡片（折叠堆叠里的预览）：四张小图
   if (item.kind === "entry") {
     return (
       <div className="card-tile entry">
         <div className="entry-mini">
-          <img src="/note.png" alt={t("entry.note")} draggable={false} />
           <img src="/camera.png" alt={t("entry.camera")} draggable={false} />
+          <img src="/note.png" alt={t("entry.note")} draggable={false} />
           <img src="/notebook.png" alt={t("entry.notebook")} draggable={false} />
           <img src="/help.png" alt={t("entry.help")} draggable={false} />
         </div>

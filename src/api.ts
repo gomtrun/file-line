@@ -84,6 +84,16 @@ export const api = {
   /** 正文内联图片：在独立大窗口中查看 / 标注（w / h 为图片原始尺寸，用于适配窗口大小；token 用于回填编辑结果） */
   openImageViewer: (dataUrl: string, w: number, h: number, title: string, token: string) =>
     invoke<void>("open_image_viewer", { dataUrl, w, h, title, token }),
+  /** 图片卡片「编辑」：读原图为 data URL（全分辨率） */
+  readImageDataUrl: (path: string) => invoke<string>("read_image_data_url", { path }),
+  /** 图片卡片「编辑」完成：合成结果落到 inbox（不覆盖原文件），返回新路径 */
+  saveEditedImage: (dataUrl: string, name: string) =>
+    invoke<string>("save_edited_image", { dataUrl, name }),
+  /** 把 data URL（base64）解码写到 path（查看 / 编辑窗口「下载」） */
+  writeDataUrl: (path: string, dataUrl: string) =>
+    invoke<void>("write_data_url", { path, dataUrl }),
+  /** 单张另存为：复制文件到 dst */
+  copyFile: (src: string, dst: string) => invoke<void>("copy_file", { src, dst }),
   viewerImage: () => invoke<{ src: string; token: string } | null>("viewer_image"),
   showInFolder: (path: string) => invoke<void>("show_in_folder", { path }),
   saveToFolder: (paths: string[], folder: string, notes: NoteFile[]) =>

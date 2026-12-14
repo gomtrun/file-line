@@ -1069,7 +1069,7 @@ html[data-theme="dark"] .todo-card {
 /* 深色下便签纸保持绿色（拟真，同便笺黄纸处理），不做暗化 */
 
 /* ---------- 便笺管理入口卡片（常驻绳尾，只响应点击） ---------- */
-/* 卡面内三张图：便笺 / 待办 / 笔记本，两行摆放（笔记本被挤到第二行）；
+/* 卡面内三格：左 截图（纵跨两行），右上 便笺，右下 笔记本；
    放大上限同便笺卡片（见上方 .note-slot / .entry-slot 共用规则） */
 /* 木框：暖棕渐变 + 细密斜纹（木纤维），内衬相纸托住三张图 */
 .entry-card {
@@ -1092,63 +1092,118 @@ html[data-theme="dark"] .todo-card {
     inset -1px 0 0 rgba(70, 42, 18, 0.3);
 }
 .entry-imgs {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: stretch;
-  gap: 2px;
-  width: 100%;
-  padding: 0;
-  border-radius: 9px;
-  background: #DFDDE2;
-}
-/* 四张图两行：每行两格（各 50% - 半个间距），第一行 便笺 + 截图，第二行 笔记本 + 使用说明；
-   四格撑满内容区，仅在卡片之间留 4px 露出底色，各自带底色 + 1px 边框，切角拼成一个大圆角框 */
-.entry-img-btn {
-  flex: 0 0 calc(50% - 1px);
-  min-width: 0;
+  /* 单格基准图高：由 layout.ts 的 entryImgHeight 计算（含条带窗口容量钳制） */
+  --ih: var(--entry-img-h, calc((var(--card-w) - 34px) / 2 * 217 / 191 - 14px));
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 6px;
-  background: #FEFEFE;
-  border: 1px solid #C4BFBF;
+  width: 100%;
+  /* 总高固定（与 entryCardHeight 口径一致） */
+  height: calc(var(--ih) * 2 + 30px);
+  padding: 4px;
+  border-radius: 9px;
+  container-type: size;
+  /* 一整块表盘底 */
+  background: radial-gradient(120% 100% at 30% 20%, #f7f5f1 0%, #e6e1da 100%);
+  box-shadow: inset 0 1px 2px rgba(80, 50, 20, 0.18);
+}
+/* 气泡簇：宽 : 高 = 1 : 1.064 的矩形（放进内容区能容纳的最大尺寸），四个圆按比例绝对定位。
+   几何（以簇宽 W 为 1，簇高 H = 1.064）：左侧大圆半径 0.29，圆心 (0.32, 0.532)；
+   右侧三个小圆半径 0.165，沿以大圆心为圆心、半径 d = 0.485（间距 0.03）的弧排布，
+   角度 −44° / 0° / +44°（自上而下：便笺 / 笔记本 / 使用说明），相邻小圆间距 ≈0.033；
+   四周留白 ≈0.03。left / width 按 W 折算，top / height 按 H 折算 */
+.entry-cluster {
+  position: relative;
+  width: min(100cqw, 100cqh / 1.064);
+  aspect-ratio: 1 / 1.064;
+}
+.entry-img-btn {
+  position: absolute;
+  border-radius: 50%;
   cursor: pointer;
 }
-/* 第 1 格：左上不切圆角（便笺） */
-.entry-img-btn:nth-child(1) {
-  border-radius: 8px 4px 4px 4px;
+/* left = 圆心x − r；top = (圆心y − r) / H */
+.entry-img-btn.shot { left: 3%;     top: 22.74%; width: 58%; height: 54.51%; }
+.entry-img-btn.note { left: 50.39%; top: 2.82%;  width: 33%; height: 31.02%; }
+.entry-img-btn.book { left: 64%;    top: 34.49%; width: 33%; height: 31.02%; }
+.entry-img-btn.help { left: 50.39%; top: 66.17%; width: 33%; height: 31.02%; }
+/* 圆形气泡：同一套白色釉面 + 极淡色调，统一而不花 */
+.entry-bubble {
+  --tint: #ffffff;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: radial-gradient(circle at 34% 28%, #ffffff 0%, #ffffff 35%, var(--tint) 100%);
+  box-shadow:
+    0 1.5px 4px rgba(70, 42, 18, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    inset 0 -1px 2px rgba(70, 42, 18, 0.1);
+  /* 轻微回弹；离开时延迟 60ms 再回位，鼠标划过圆缝不抖 */
+  transition:
+    transform 0.4s cubic-bezier(0.3, 1.35, 0.5, 1) 60ms,
+    opacity 0.3s ease 60ms,
+    box-shadow 0.3s ease 60ms;
 }
-/* 第 2 格：右上不切圆角（截图），底色渐变至淡绿 */
-.entry-img-btn:nth-child(2) {
-  border-radius: 4px 8px 4px 4px;
-  background: linear-gradient(-45deg, #FEFEFE 0%, #e9f3dc 100%);
-}
-/* 第 3 格：左下不切圆角（笔记本），底色左上→右下渐变至淡棕 */
-.entry-img-btn:nth-child(3) {
-  border-radius: 4px 4px 4px 8px;
-  background: linear-gradient(-45deg, #FEFEFE 0%, #e3c7a4 100%);
-}
-/* 第 4 格：右下不切圆角（使用说明，问号宝箱），底色渐变至淡黄 */
-.entry-img-btn:nth-child(4) {
-  border-radius: 4px 4px 8px 4px;
-  background: linear-gradient(-45deg, #FEFEFE 0%, #f6e7b4 100%);
-}
-/* 三张图统一高度：由 layout.ts 的 entryImgHeight 计算（半宽 × 便笺素材
-   高宽比 217 / 191 再减 14px 呼吸位，并钳到条带窗口容量内），
-   通过 --entry-img-h 下发（与 entryCardHeight 命中区口径保持一致） */
-.entry-img-btn img {
-  width: auto;
-  max-width: 100%;
-  height: var(--entry-img-h, calc((var(--card-w) - 34px) / 2 * 217 / 191 - 14px));
+.shot .entry-bubble { --tint: #e2eed3; }
+.note .entry-bubble { --tint: #f5ead0; }
+.book .entry-bubble { --tint: #ecdcc8; }
+.help .entry-bubble { --tint: #f1dcd6; }
+/* 图标按视觉面积统一：方形素材略大，横版笔记本略小 */
+.entry-bubble img {
+  width: 60%;
+  height: 60%;
   object-fit: contain;
-  /* 图标不切圆角，保留素材原始轮廓 */
-  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.2));
-  transition: transform 0.18s ease;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.2));
+  pointer-events: none;
 }
-/* 与 .card-x 同理：:hook-hover 为穿透态补位（App.applyHover 按钩子坐标挂 class） */
-.entry-img-btn:hover img,
-.entry-img-btn.hook-hover img {
-  transform: scale(1.1);
+.book .entry-bubble img {
+  width: 66%;
+}
+/* 悬停（:hook-hover 为穿透态补位，App.applyHover 按钩子坐标挂到 .entry-img-btn 上；
+   位移 / 缩放只作用在内层气泡，外层命中矩形不动，判定稳定） */
+.entry-img-btn:is(:hover, .hook-hover) .entry-bubble {
+  transform: scale(1.08);
+  box-shadow:
+    0 3px 8px rgba(70, 42, 18, 0.26),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 -1px 2px rgba(70, 42, 18, 0.1);
+  transition-delay: 0s;
+}
+/* 右侧小圆悬停时放大更明显 */
+.entry-img-btn:not(.shot):is(:hover, .hook-hover) .entry-bubble {
+  transform: scale(1.16);
+}
+/* 其余气泡：收小、淡一点，并沿圆心连线被推离当前气泡 */
+.entry-cluster:has(> :is(:hover, .hook-hover)) > .entry-img-btn:not(:hover, .hook-hover) .entry-bubble {
+  transform: var(--push, translate(0, 0)) scale(0.92);
+  opacity: 0.8;
+  transition-delay: 0s;
+}
+/* 悬停相机：三个小圆沿径向被推开 */
+.entry-cluster:has(> .shot:is(:hover, .hook-hover)) > .note .entry-bubble { --push: translate(2px, -1.8px); }
+.entry-cluster:has(> .shot:is(:hover, .hook-hover)) > .book .entry-bubble { --push: translate(2.5px, 0); }
+.entry-cluster:has(> .shot:is(:hover, .hook-hover)) > .help .entry-bubble { --push: translate(2px, 1.8px); }
+/* 悬停小圆：相机退向反方向，相邻小圆沿弧线被推开 */
+.entry-cluster:has(> .note:is(:hover, .hook-hover)) > .shot .entry-bubble { --push: translate(-1.6px, 1.4px); }
+.entry-cluster:has(> .note:is(:hover, .hook-hover)) > .book .entry-bubble { --push: translate(0.9px, 2.3px); }
+.entry-cluster:has(> .note:is(:hover, .hook-hover)) > .help .entry-bubble { --push: translate(0, 2.5px); }
+.entry-cluster:has(> .book:is(:hover, .hook-hover)) > .shot .entry-bubble { --push: translate(-2.2px, 0); }
+.entry-cluster:has(> .book:is(:hover, .hook-hover)) > .note .entry-bubble { --push: translate(-0.9px, -2.3px); }
+.entry-cluster:has(> .book:is(:hover, .hook-hover)) > .help .entry-bubble { --push: translate(-0.9px, 2.3px); }
+.entry-cluster:has(> .help:is(:hover, .hook-hover)) > .shot .entry-bubble { --push: translate(-1.6px, -1.4px); }
+.entry-cluster:has(> .help:is(:hover, .hook-hover)) > .book .entry-bubble { --push: translate(0.9px, -2.3px); }
+.entry-cluster:has(> .help:is(:hover, .hook-hover)) > .note .entry-bubble { --push: translate(0, -2.5px); }
+/* 按下：轻压 */
+.entry-img-btn:active .entry-bubble {
+  transform: scale(1);
+  transition-duration: 0.08s;
+}
+.entry-img-btn:not(.shot):active .entry-bubble {
+  transform: scale(1.08);
 }
 /* 暗色：木色压深，相纸换深色衬底 */
 html[data-theme="dark"] .entry-card {
@@ -1168,10 +1223,8 @@ html[data-theme="dark"] .entry-card {
     inset -1px 0 0 rgba(30, 16, 6, 0.4);
 }
 html[data-theme="dark"] .entry-imgs {
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
-}
-html[data-theme="dark"] .entry-img-btn {
-  background: #FEFEFE;
+  background: radial-gradient(120% 100% at 30% 20%, #3a3836 0%, #2a2827 100%);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5);
 }
 /* 木夹子：仅入口卡片使用（其它卡片保持玻璃夹） */
 .entry-slot .clothespin {

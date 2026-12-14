@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { emit, listen } from "@tauri-apps/api/event";
+import { save } from "@tauri-apps/plugin-dialog";
 import { api } from "../api";
 import {
   AnnotLayer,
@@ -259,11 +260,11 @@ function ViewerSession({ src, token, onLoaded }: { src: string; token: string; o
 
   const close = useCallback(() => void getCurrentWindow().close().catch(console.error), []);
 
-  // 完成：标注合成进原图（原始分辨率）→ data URL 回传主窗口替换正文里的那张图
-  const confirm = useCallback(async () => {
+  /** 标注合成进原图（原始分辨率）；没有图片时返回 null */
+  const compose = useCallback(() => {
     const el = imgRef.current;
+    if (!el || !geo) return null;
     const finalShapes = editRef.current ? applyEdit(shapes, editRef.current) : shapes;
-    if (!el || !geo || !finalShapes.length) return close();
     const cv = newCanvas(geo.nw, geo.nh);
     const ctx = cv.getContext("2d")!;
     ctx.drawImage(el, 0, 0, geo.nw, geo.nh);
@@ -281,15 +282,46 @@ function ViewerSession({ src, token, onLoaded }: { src: string; token: string; o
       newCanvas,
       newCanvas,
     );
-    // 与粘贴图片一致优先 webp；不支持时（macOS）含透明回落 png，否则 jpeg
-    const url = canvasToDataUrl(cv, 0.9);
+    return cv;
+  }, [shapes, geo, k, editRef]);
+
+  // 完成：合成结果以 data URL 回传主窗口（替换正文里的那张图 / 绳上图片卡片）；没有标注时直接关闭
+  const confirm = useCallback(async () => {
+    const hasShapes = shapes.length > 0 || !!editRef.current;
+    const cv = hasShapes ? compose() : null;
+    if (!cv) return close();
+    // 与粘贴图片一致优先 webp；不支持时（macOS）含透明回落 png，否则 jpeg。
+    // 绳上图片卡片的编辑（token 以 card: 开头）落成独立文件，统一 PNG 保证兼容（拖进各类应用都能识别）
+    const url = token.startsWith("card:") ? cv.toDataURL("image/png") : canvasToDataUrl(cv, 0.9);
     try {
       await emit("image-edited", { token, src: url });
     } catch (err) {
       console.error(err);
     }
     close();
-  }, [shapes, geo, k, token, close, editRef]);
+  }, [shapes, compose, token, close, editRef]);
+
+  // 下载：与截图工具栏一致，合成为 PNG 存到用户选择的位置，随后关闭窗口
+  const download = useCallback(async () => {
+    const cv = compose();
+    if (!cv) return;
+    const d = new Date();
+    const p2 = (n: number) => String(n).padStart(2, "0");
+    const name = `图片_${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}_${p2(d.getHours())}${p2(
+      d.getMinutes(),
+    )}${p2(d.getSeconds())}.png`;
+    const path = await save({
+      defaultPath: name,
+      filters: [{ name: t("screenshot.saveFilter"), extensions: ["png"] }],
+    });
+    if (!path) return;
+    try {
+      await api.writeDataUrl(path, cv.toDataURL("image/png"));
+      close();
+    } catch (err) {
+      console.error(err);
+    }
+  }, [compose, close, t]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -447,6 +479,7 @@ function ViewerSession({ src, token, onLoaded }: { src: string; token: string; o
           <AnnotToolbar
             a={a}
             onCancel={close}
+            onDownload={() => void download()}
             onConfirm={() => void confirm()}
             confirmLabel={t("ed.viewerDone")}
             leading={

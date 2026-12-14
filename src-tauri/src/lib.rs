@@ -513,6 +513,77 @@ async fn open_image_viewer(
     Ok(())
 }
 
+/// 图片卡片「编辑」：读原图为 data URL（全分辨率，交给查看 / 标注窗口）
+#[tauri::command]
+fn read_image_data_url(path: String) -> Result<String, String> {
+    use base64::Engine as _;
+    let bytes = fs::read(&path).map_err(|e| format!("读取图片失败：{e}"))?;
+    let ext = PathBuf::from(&path)
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    let mime = match ext.as_str() {
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        "svg" => "image/svg+xml",
+        "ico" => "image/x-icon",
+        _ => "image/png",
+    };
+    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+    Ok(format!("data:{mime};base64,{b64}"))
+}
+
+/// 图片卡片「编辑」完成：把标注合成后的 data URL 落到 inbox（不覆盖原文件），返回新路径
+#[tauri::command]
+fn save_edited_image(app: AppHandle, data_url: String, name: String) -> Result<String, String> {
+    use base64::Engine as _;
+    let (head, b64) = data_url.split_once(',').ok_or("图片数据无效")?;
+    let ext = if head.contains("image/jpeg") {
+        "jpg"
+    } else if head.contains("image/webp") {
+        "webp"
+    } else {
+        "png"
+    };
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64)
+        .map_err(|e| format!("图片数据无效：{e}"))?;
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("inbox");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let stem = PathBuf::from(&name)
+        .file_stem()
+        .map(|s| sanitize_file_name(&s.to_string_lossy()))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "图片".into());
+    let stamp = chrono::Local::now().format("%H.%M.%S");
+    let path = unique_path(&dir, &format!("{stem} 编辑 {stamp}.{ext}"));
+    fs::write(&path, bytes).map_err(|e| format!("保存失败：{e}"))?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+/// 查看 / 编辑窗口「下载」：把 data URL 解码写到用户选择的路径
+#[tauri::command]
+fn write_data_url(path: String, data_url: String) -> Result<(), String> {
+    use base64::Engine as _;
+    let (_, b64) = data_url.split_once(',').ok_or("图片数据无效")?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64)
+        .map_err(|e| format!("图片数据无效：{e}"))?;
+    fs::write(&path, bytes).map_err(|e| format!("保存失败：{e}"))
+}
+
+/// 单张另存为：复制文件到用户选择的路径
+#[tauri::command]
+fn copy_file(src: String, dst: String) -> Result<(), String> {
+    fs::copy(&src, &dst).map(|_| ()).map_err(|e| format!("另存失败：{e}"))
+}
+
 /// 查看窗口载入后取当前图片
 #[tauri::command]
 fn viewer_image() -> Option<ViewerImage> {
@@ -939,6 +1010,10 @@ pub fn run() {
             open_path,
             open_image_viewer,
             viewer_image,
+            read_image_data_url,
+            save_edited_image,
+            copy_file,
+            write_data_url,
             show_in_folder,
             save_to_folder,
             copy_to_clipboard,

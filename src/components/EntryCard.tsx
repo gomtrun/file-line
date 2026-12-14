@@ -17,18 +17,20 @@ interface Props {
   x: number;
   tilt: number;
   zIndex: number;
-  /** 左上（便笺）：新增便笺 */
-  onNote: (e: React.MouseEvent) => void;
-  /** 右上（相机）：开始区域截图 */
+  /** 左侧（相机）：开始区域截图 */
   onShot: (e: React.MouseEvent) => void;
-  /** 左下（笔记本）：打开便笺管理器 */
+  /** 右侧弧线·上（便笺）：新增便笺 */
+  onNote: (e: React.MouseEvent) => void;
+  /** 右侧弧线·中（笔记本）：打开便笺管理器 */
   onNotebook: (e: React.MouseEvent) => void;
-  /** 右下（说明文档）：弹出使用说明 */
+  /** 右侧弧线·下（使用说明）：弹出使用说明 */
   onHelp: (e: React.MouseEvent) => void;
 }
 
-// 便笺管理入口卡片：与普通卡片同款视觉（衣夹 + 白边玻璃卡），
-// 卡面内四张图，两行：第一行 便笺 + 截图，第二行 笔记本 + 使用说明。
+// 便笺管理入口卡片：与普通卡片同款视觉（衣夹 + 木框卡），
+// 卡面内四个圆形气泡，按手表应用簇排布：左侧大圆（截图），
+// 右侧三个小圆沿大圆同心弧自上而下排列——便笺 / 笔记本 / 使用说明；
+// 移入的气泡微放大，其余收小并被推开（见 styles.css）。
 // 常驻绳尾，只响应点击：
 // 不支持右键（吞掉原生菜单）、不能拖动 / 重排 / 取下。
 export default function EntryCard({
@@ -69,33 +71,43 @@ export default function EntryCard({
             onContextMenu={(e) => e.preventDefault()}
           >
             <div className="entry-imgs">
-              <div
-                className="entry-img-btn"
-                title={t("entry.note")}
-                onClick={onNote}
-              >
-                <img src="/note.png" alt={t("entry.note")} draggable={false} />
-              </div>
-              <div
-                className="entry-img-btn"
-                title={t("entry.camera")}
-                onClick={onShot}
-              >
-                <img src="/camera.png" alt={t("entry.camera")} draggable={false} />
-              </div>
-              <div
-                className="entry-img-btn"
-                title={t("entry.notebook")}
-                onClick={onNotebook}
-              >
-                <img src="/notebook.png" alt={t("entry.notebook")} draggable={false} />
-              </div>
-              <div
-                className="entry-img-btn"
-                title={t("entry.help")}
-                onClick={onHelp}
-              >
-                <img src="/help.png" alt={t("entry.help")} draggable={false} />
+              <div className="entry-cluster">
+                <div
+                  className="entry-img-btn shot"
+                  title={t("entry.camera")}
+                  onClick={onShot}
+                >
+                  <span className="entry-bubble">
+                    <img src="/camera.png" alt={t("entry.camera")} draggable={false} />
+                  </span>
+                </div>
+                <div
+                  className="entry-img-btn note"
+                  title={t("entry.note")}
+                  onClick={onNote}
+                >
+                  <span className="entry-bubble">
+                    <img src="/note.png" alt={t("entry.note")} draggable={false} />
+                  </span>
+                </div>
+                <div
+                  className="entry-img-btn book"
+                  title={t("entry.notebook")}
+                  onClick={onNotebook}
+                >
+                  <span className="entry-bubble">
+                    <img src="/notebook.png" alt={t("entry.notebook")} draggable={false} />
+                  </span>
+                </div>
+                <div
+                  className="entry-img-btn help"
+                  title={t("entry.help")}
+                  onClick={onHelp}
+                >
+                  <span className="entry-bubble">
+                    <img src="/help.png" alt={t("entry.help")} draggable={false} />
+                  </span>
+                </div>
               </div>
             </div>
           </div>
