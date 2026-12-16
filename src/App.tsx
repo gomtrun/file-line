@@ -298,6 +298,8 @@ export default function App() {
   const [reorder, setReorder] = useState<{ id: string; mx: number } | null>(null); // 夹子拖拽重排：被拖卡片 id + 鼠标 x
   const reorderRef = useRef<{ id: string; mx: number } | null>(null);
   reorderRef.current = reorder;
+  const reorderStartXRef = useRef(0); // 单卡重排按下时的 clientX（判定是否真正拖动）
+  const reorderOverrideRef = useRef(false); // 本次单卡重排是否已开启强制交互
   // 多选夹子拖拽：被选卡片原地不动，鼠标下显示聚拢的卡片堆，松手时统一移到落点
   const [groupMove, setGroupMove] = useState<GroupMove | null>(null);
   const groupMoveRef = useRef<GroupMove | null>(null);
@@ -686,6 +688,7 @@ export default function App() {
     // drag（macOS）/ hover：仍由全局鼠标监听触发。
     // drag 唤出时立即进入可放置反馈（绳子彩色渐变 + 阻止闲置隐藏），
     // 与「松开即挂载」的预期对齐；真正的 enter/leave 到达后再接管反馈的开关
+    let dragGuardTimer = 0; // show-rope("drag") 乱序兜底（离开事件先到）
     const un5 = listen<string | undefined>("show-rope", (e) => {
       const reason = e.payload;
       const isDrag = reason === "drag";
@@ -694,6 +697,16 @@ export default function App() {
         dragHoverRef.current = true;
         setDragHover(true);
         cancelHide();
+        // 乱序兜底：若光标已经离开条带（hoverRef=false），panel-hover(false)
+        // 可能先于本事件到达——此后不会再有离开事件，补一次判定避免绳子一直挂着
+        window.clearTimeout(dragGuardTimer);
+        dragGuardTimer = window.setTimeout(() => {
+          if (revealedRef.current && dragHoverRef.current && !hoverRef.current) {
+            dragHoverRef.current = false;
+            setDragHover(false);
+            scheduleHide();
+          }
+        }, 800);
       }
       reveal();
     });
@@ -782,6 +795,9 @@ export default function App() {
         // macOS 没有 Windows 的 OLE 原生拖入事件（native-drop），
         // 彩虹流动反馈改由 Tauri 跨平台拖放事件驱动（仅 macOS）
         if (IS_MAC) {
+          // 真正的拖入已到达：取消 show-rope("drag") 的乱序兜底，避免它误清拖拽反馈
+          window.clearTimeout(dragGuardTimer);
+          dragHoverRef.current = true;
           setDragHover(true);
           cancelHide();
           // 拖入文件 = 真正的拖拽交互，此刻激活（不早于交互抢占前台）
@@ -800,7 +816,9 @@ export default function App() {
         if (IS_MAC) {
           addPaths(e.payload.paths, "drag");
           setDragHover(false);
+          dragHoverRef.current = false;
           reveal();
+          scheduleHide();
         }
       } else if (e.payload.type === "leave") {
         wiggleDone = false;
@@ -821,6 +839,9 @@ export default function App() {
       (e) => {
         const ty = e.payload.type ?? "drop";
         if (ty === "enter") {
+          // 真正的拖入已到达：取消 show-rope("drag") 的乱序兜底，避免它误清拖拽反馈
+          window.clearTimeout(dragGuardTimer);
+          dragHoverRef.current = true;
           setDragHover(true);
           cancelHide();
           // enter = OLE 已验证含文件（CF_HDROP）：直接唤出。与 show-rope("drag")
@@ -834,7 +855,9 @@ export default function App() {
         } else {
           addPaths(e.payload.paths, "drag");
           setDragHover(false);
+          dragHoverRef.current = false;
           reveal();
+          scheduleHide();
         }
       },
     );
@@ -872,6 +895,7 @@ export default function App() {
       window.removeEventListener("card-drag-end", onDragEnd);
       window.removeEventListener("resize", onResize);
       window.clearTimeout(gustTimer);
+      window.clearTimeout(dragGuardTimer);
       window.clearTimeout(hideTimer.current);
       window.clearTimeout(animTimer.current);
     };
@@ -2059,14 +2083,26 @@ export default function App() {
     // 标记重排会话：卡片自身的「拖出为文件/文字」逻辑看到此标记即让路，
     // 否则重排中指针掠过其它卡片会把它们误发起原生拖拽（拖影变成别人的图）
     setReordering(true);
-    setReorder({ id: item.id, mx: e.clientX });
+    const next = { id: item.id, mx: e.clientX };
+    reorderRef.current = next; // 同步写 ref：极快松开时 endReorder 也能读到
+    reorderStartXRef.current = e.clientX;
+    reorderOverrideRef.current = false; // 实际拖动超过阈值后才开强制交互（见 moveReorder）
+    setReorder(next);
     window.dispatchEvent(new CustomEvent("card-drag-start"));
   }, []);
 
   const endReorder = useCallback(() => {
     setReordering(false);
     if (!reorderRef.current) return;
+    // 同步清 ref：同一次松开可能先后触发 pointermove(buttons=0) 与 pointerup，
+    // 等重渲染才清会让 endReorder 重复执行（重复 IPC 与 card-drag-end）
+    reorderRef.current = null;
     setReorder(null);
+    if (reorderOverrideRef.current) {
+      reorderOverrideRef.current = false;
+      // 菜单还开着则保持强制可交互，否则恢复命中区驱动（与多选拖拽一致）
+      invoke("set_capture_override", { on: !!menuRef.current }).catch(() => {});
+    }
     window.dispatchEvent(new CustomEvent("card-drag-end"));
   }, []);
 
@@ -2121,6 +2157,13 @@ export default function App() {
   const moveReorder = useCallback((mx: number) => {
     const ro = reorderRef.current;
     if (!ro) return;
+    // 单卡重排可能把指针拖出条带（命中区外）：实际拖动后才强制窗口可交互，
+    // 否则条带转回穿透态会丢 pointerup，dragActiveRef 卡在 true、绳子永不自动收起。
+    // 普通单击不开（省 IPC，也减少残留强制交互态的机会）
+    if (!reorderOverrideRef.current && Math.abs(mx - reorderStartXRef.current) >= 4) {
+      reorderOverrideRef.current = true;
+      invoke("set_capture_override", { on: true }).catch(() => {});
+    }
     const L = reorderLayoutRef.current;
     // 可见槽位含绳尾入口卡片；它不参与重排——映射到它的槽位时
     // target 会越界（见下方 setItems 里的兜底），卡片排到它左侧即止
@@ -2195,6 +2238,11 @@ export default function App() {
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
       window.removeEventListener("keydown", onKey);
+      // 卸载时若重排拖动中已开强制交互，复位它，避免残留
+      if (reorderOverrideRef.current) {
+        reorderOverrideRef.current = false;
+        invoke("set_capture_override", { on: !!menuRef.current }).catch(() => {});
+      }
     };
   }, [moveReorder, endReorder, endGroupMove]);
 

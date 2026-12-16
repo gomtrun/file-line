@@ -94,7 +94,7 @@ const DRAG_MOVE_PX: f64 = 20.0;
 
 enum Msg {
     Capture(bool),
-    Hover(bool),
+    Hover,
     /// 条带区域内滚轮（dx/dy：与前端 WheelEvent 增量同向）
     Wheel { dx: i32, dy: i32 },
     /// 条带区域内鼠标逻辑坐标（Dock 放大联动；None = 离开条带）
@@ -118,8 +118,8 @@ fn tx_send(msg: Msg) {
 }
 
 /// 触发区域（托盘「选择触发区域」）：屏幕宽度的比例区间 [start, end]（0~1），
-/// f64 位模式存储。仅限制顶部「悬停」唤出的 X 区间；拖拽内容（拖入文件）
-/// 不受此限制，始终按全屏宽度判定。默认 0~1（全宽）
+/// f64 位模式存储。限制顶部「悬停」唤出与悬停保持（自动收起判定）的 X 区间；
+/// 拖拽内容（拖入文件）不受此限制，始终按全屏宽度判定。默认 0~1（全宽）
 static TRIGGER_START: AtomicU64 = AtomicU64::new(0); // 0.0
 static TRIGGER_END: AtomicU64 = AtomicU64::new(0x3FF0_0000_0000_0000); // 1.0
 /// 正在选择触发区域：选择器窗口打开期间暂停顶部触发（避免框选时误唤出绳子）
@@ -155,17 +155,56 @@ pub fn set_picking(on: bool) {
     PICKING.store(on, Ordering::SeqCst);
 }
 
-/// 光标逻辑 X 是否落在触发区域内（win_w = 屏幕逻辑宽度）；选择器打开期间一律不触发
-fn in_trigger_x(lx: f64, win_w: f64) -> bool {
-    if PICKING.load(Ordering::SeqCst) {
-        return false;
-    }
+/// 光标逻辑 X 是否落在触发区域内（win_w = 屏幕逻辑宽度），不含选择器门控
+fn in_trigger_x_at(lx: f64, win_w: f64) -> bool {
     if win_w <= 0.0 {
         return true;
     }
     let (a, b) = trigger_range();
     let f = lx / win_w;
     f >= a && f <= b
+}
+
+/// 光标逻辑 X 是否落在触发区域内（win_w = 屏幕逻辑宽度）；选择器打开期间一律不触发
+fn in_trigger_x(lx: f64, win_w: f64) -> bool {
+    !PICKING.load(Ordering::SeqCst) && in_trigger_x_at(lx, win_w)
+}
+
+/// 最近一次条带内滚轮的时间（ms）：滚轮滚动视为仍在使用条带，
+/// 即使光标位于触发区域外的空白处也保持悬停，避免滚动途中被自动收起
+static LAST_WHEEL_MS: AtomicU64 = AtomicU64::new(0);
+/// 滚轮活跃窗口：最后一次滚轮后这么久内仍视为悬停
+const WHEEL_HOVER_MS: u64 = 800;
+
+fn mark_wheel() {
+    LAST_WHEEL_MS.store(now_ms(), Ordering::SeqCst);
+}
+
+fn wheel_recent() -> bool {
+    let t = LAST_WHEEL_MS.load(Ordering::SeqCst);
+    t > 0 && now_ms().saturating_sub(t) < WHEEL_HOVER_MS
+}
+
+/// 悬停活跃区判定：光标在条带内，且（在触发区域内 / 卡片等命中区上 /
+/// 按住左键拖拽中 / 刚滚过滚轮）。触发区域被收窄后，鼠标移出触发区域的条带空白处
+/// 即判为离开，前端据此排定自动收起；拖拽文件仍按全屏条带判定，不受触发区域限制。
+/// 注意：不把强制交互（OVERRIDE）算作悬停——它若被异常路径残留，会让悬停一直为真、
+/// 挡住自动收起，而复位它的 hideNow 又永远等不到执行（菜单 / 弹窗 / 拖拽由前端自行挡收起）。
+/// `x` 须与 `win_w` 同坐标系（窗口内逻辑坐标）。
+fn hover_active(in_win: bool, x: f64, win_w: f64, hit: bool, dragging: bool) -> bool {
+    in_win && (in_trigger_x_at(x, win_w) || hit || dragging || wheel_recent())
+}
+
+/// 悬停状态发布：只在状态真正变化时通知前端（钩子线程与轮询线程可并发调用）。
+/// 不加锁（钩子回调里阻塞可能超时被系统摘除）：消息只是「状态已变」的通知，
+/// 应用线程处理时读取 PANEL_HOVER 的最新值再发给前端，
+/// 两线程并发导致消息乱序也不会让前端停在过期状态
+fn set_panel_hover(inside: bool) {
+    if PANEL_HOVER.swap(inside, Ordering::SeqCst) != inside {
+        if let Some(tx) = TX.get() {
+            let _ = tx.send(Msg::Hover);
+        }
+    }
 }
 
 /// 上次转发给前端的条带内鼠标位置（节流：移动 ≥1 逻辑像素或进出条带才发）
@@ -291,7 +330,9 @@ pub fn start(app: AppHandle) {
                             let _ = win.set_ignore_cursor_events(!capture);
                         }
                     }
-                    Msg::Hover(inside) => {
+                    Msg::Hover => {
+                        // 读最新值而非消息携带的值（见 set_panel_hover）
+                        let inside = PANEL_HOVER.load(Ordering::SeqCst);
                         let _ = app.emit("panel-hover", inside);
                     }
                     Msg::Wheel { dx, dy } => {
@@ -418,7 +459,7 @@ fn start_windows(app: AppHandle) {
                     }
                 }
 
-                let (in_win, hover_zone, edge_zone, drag_entered, hit) = {
+                let (in_win, hover_zone, edge_zone, drag_entered, hit, hover_inside) = {
                     let guard = REGIONS.lock().unwrap();
                     guard
                         .as_ref()
@@ -443,10 +484,14 @@ fn start_windows(app: AppHandle) {
                                 })
                                 .unwrap_or(false);
                             let hit = r.rects.iter().any(|rc| in_rect(lx, ly, rc));
-                            (in_win, hover_zone, edge_zone, drag_entered, hit)
+                            let hover_inside = hover_active(in_win, lx, r.win_w, hit, left_down);
+                            (in_win, hover_zone, edge_zone, drag_entered, hit, hover_inside)
                         })
-                        .unwrap_or((false, false, false, false, false))
+                        .unwrap_or((false, false, false, false, false, false))
                 };
+                // 轮询兜底同步悬停状态：OLE 拖拽/鼠标捕获期间钩子可能收不到移动事件，
+                // 只靠钩子 Update 会让 panel-hover 漏发、前端一直挡着自动收起
+                set_panel_hover(hover_inside);
 
                 // 顶部拖拽「探针」：检测到疑似拖入手势（起点在条带外 + 已实际拖动
                 // + 光标进入顶部触发区）时不再直接唤出绳子——鼠标手势层无法区分
@@ -654,17 +699,19 @@ unsafe extern "system" fn hook_proc(
 ) -> windows::Win32::Foundation::LRESULT {
     use windows::Win32::Foundation::LRESULT;
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
-    use windows::Win32::UI::WindowsAndMessaging::{CallNextHookEx, HC_ACTION, LLMHF_INJECTED, MSLLHOOKSTRUCT};
+    use windows::Win32::UI::WindowsAndMessaging::{CallNextHookEx, HC_ACTION, MSLLHOOKSTRUCT};
 
     if code == HC_ACTION as i32 {
         let info = &*(lparam.0 as *const MSLLHOOKSTRUCT);
-        let injected = (info.flags & LLMHF_INJECTED) != 0;
+        // 不过滤「注入」事件（LLMHF_INJECTED）：Deskflow / Synergy 等键鼠共享、
+        // 远程控制软件转发来的真实鼠标操作在本机全部带注入标记，过滤掉会让
+        // 放大联动、条带滚轮、悬停判定整体失效。本应用自身不注入任何输入
         let msg = wparam.0 as u32;
 
         // 滚轮（WM_MOUSEWHEEL / WM_MOUSEHWHEEL）：面板显示时，条带内可滚动，
         // 或光标正压在卡片上（卡片接管全部事件）→ 由本应用消费并转发前端，
         // 不穿透到底下的桌面窗口，避免下方的页面/列表跟着滚
-        if !injected && (msg == 0x020A || msg == 0x020B) {
+        if msg == 0x020A || msg == 0x020B {
             let wheel = {
                 let guard = REGIONS.lock().unwrap();
                 guard.as_ref().and_then(|r| {
@@ -672,7 +719,12 @@ unsafe extern "system" fn hook_proc(
                     let in_win =
                         ly >= 0.0 && ly <= r.panel_h && lx >= 0.0 && lx <= r.win_w;
                     let on_card = r.rects.iter().any(|rc| in_rect(lx, ly, rc));
-                    if in_win && (r.scrollable || on_card) && REVEALED.load(Ordering::SeqCst) {
+                    let revealed = REVEALED.load(Ordering::SeqCst);
+                    // 条带内滚轮（无论是否有内容可滚）都算在使用条带：保持悬停
+                    if in_win && revealed {
+                        mark_wheel();
+                    }
+                    if in_win && (r.scrollable || on_card) && revealed {
                         let delta = ((info.mouseData >> 16) & 0xFFFF) as u16 as i16 as i32;
                         Some(if msg == 0x020A { (0, -delta) } else { (delta, 0) })
                     } else {
@@ -691,7 +743,7 @@ unsafe extern "system" fn hook_proc(
         // 轮询线程据此判定「拖入文件」——起点在顶部条带内的按住（点击/拖动
         // 浏览器标签栏、标题栏）不是拖入；事件级记录无采样延迟，
         // 避免快速甩动 tab 时起点被 60ms 轮询记到条带外造成误判
-        if !injected && (msg == 0x0201 || msg == 0x0202) {
+        if msg == 0x0201 || msg == 0x0202 {
             let mut origin = DRAG_ORIGIN.lock().unwrap();
             if msg == 0x0201 {
                 *origin = Some((info.pt.x as f64, info.pt.y as f64));
@@ -705,41 +757,55 @@ unsafe extern "system" fn hook_proc(
                 probe_session_end(false);
             }
         }
-        // 移动/按键才判断；注入事件忽略，避免程序化输入干扰
+        // 移动/按键才判断
         let interesting = matches!(
             msg,
             0x0200 | 0x0201 | 0x0202 | 0x0204 | 0x0205 | 0x0206 | 0x0207 | 0x0208 | 0x020A | 0x020B
         );
-        if interesting && !injected {
+        if interesting {
             let left_down = msg == 0x0201 // WM_LBUTTONDOWN
                 || (msg == 0x0200 && (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0);
             // 拖动其他软件的窗口（前台线程进入移动/缩放循环）不是拖文件：
             // 与轮询线程一致排除，否则条带会在收起动画期间挡住下方窗口的拖拽
-            let drag_file = left_down && !fg_in_move_size();
+            let lbtn_async = (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0;
+            // 仅在按住左键时才查询前台移动/缩放状态（与改动前一致，普通移动不额外开销）
+            let in_move_size = (left_down || lbtn_async) && fg_in_move_size();
+            let drag_file = left_down && !in_move_size;
+            // 悬停判定用的「按住左键」与轮询线程同口径（GetAsyncKeyState 实时状态），
+            // 对所有消息一致计算：否则按住左键时的滚轮 / 右键等消息会与轮询结果相反，
+            // 悬停状态来回翻转。LBUTTONDOWN 时异步状态可能尚未更新，按下计；
+            // LBUTTONUP 时异步状态可能仍为按下，按松开计
+            let hover_drag = match msg {
+                0x0201 => !in_move_size,
+                0x0202 => false,
+                _ => lbtn_async && !in_move_size,
+            };
 
             let (px, py) = (info.pt.x as f64, info.pt.y as f64);
             let over = OVERRIDE.load(Ordering::SeqCst);
             let revealed = REVEALED.load(Ordering::SeqCst);
             let guard = REGIONS.lock().unwrap();
-            let (hit, in_win, edge_zone, drag_entered, lx, ly) = if let Some(r) = guard.as_ref() {
-                let (lx, ly) = (px / r.scale, py / r.scale);
-                let hit = r.rects.iter().any(|rc| in_rect(lx, ly, rc));
-                let in_win = ly >= 0.0 && ly <= r.panel_h && lx >= 0.0 && lx <= r.win_w;
-                let edge_zone = ly >= 0.0 && ly <= 20.0 && lx >= 0.0 && lx <= r.win_w;
-                // 与轮询线程同口径：按下起点在顶部触发区外且已实际拖动
-                //（DRAG_ORIGIN 在本函数上方已按事件级更新，此处只读）
-                let drag_entered = DRAG_ORIGIN
-                    .lock()
-                    .unwrap()
-                    .map(|(sx, sy)| {
-                        let moved = ((px - sx) * (px - sx) + (py - sy) * (py - sy)).sqrt();
-                        sy / r.scale > 50.0 && moved >= DRAG_MOVE_PX
-                    })
-                    .unwrap_or(false);
-                (hit, in_win, edge_zone, drag_entered, lx, ly)
-            } else {
-                (false, false, false, false, 0.0, 0.0)
-            };
+            let (hit, in_win, edge_zone, drag_entered, lx, ly, hover_inside) =
+                if let Some(r) = guard.as_ref() {
+                    let (lx, ly) = (px / r.scale, py / r.scale);
+                    let hit = r.rects.iter().any(|rc| in_rect(lx, ly, rc));
+                    let in_win = ly >= 0.0 && ly <= r.panel_h && lx >= 0.0 && lx <= r.win_w;
+                    let edge_zone = ly >= 0.0 && ly <= 20.0 && lx >= 0.0 && lx <= r.win_w;
+                    // 与轮询线程同口径：按下起点在顶部触发区外且已实际拖动
+                    //（DRAG_ORIGIN 在本函数上方已按事件级更新，此处只读）
+                    let drag_entered = DRAG_ORIGIN
+                        .lock()
+                        .unwrap()
+                        .map(|(sx, sy)| {
+                            let moved = ((px - sx) * (px - sx) + (py - sy) * (py - sy)).sqrt();
+                            sy / r.scale > 50.0 && moved >= DRAG_MOVE_PX
+                        })
+                        .unwrap_or(false);
+                    let hover_inside = hover_active(in_win, lx, r.win_w, hit, hover_drag);
+                    (hit, in_win, edge_zone, drag_entered, lx, ly, hover_inside)
+                } else {
+                    (false, false, false, false, 0.0, 0.0, false)
+                };
             drop(guard);
 
             // 仅在面板已唤出（REVEALED）时条带才可命中：
@@ -773,12 +839,7 @@ unsafe extern "system" fn hook_proc(
                     let _ = tx.send(Msg::Capture(capture));
                 }
             }
-            if PANEL_HOVER.load(Ordering::SeqCst) != in_win {
-                PANEL_HOVER.store(in_win, Ordering::SeqCst);
-                if let Some(tx) = TX.get() {
-                    let _ = tx.send(Msg::Hover(in_win));
-                }
-            }
+            set_panel_hover(hover_inside);
 
             // Dock 放大联动：面板显示时光标在条带内 → 转发逻辑坐标；
             // 离开条带 → None（前端把全部卡片缩回）。节流避免 IPC 洪泛。
@@ -1002,12 +1063,12 @@ fn start_macos_poll(app: AppHandle) {
 
             // 命中区判定：光标落在某个卡片矩形内 → 可交互（不穿透）
             let over = OVERRIDE.load(Ordering::SeqCst);
-            let hit = {
+            let (hit, win_w) = {
                 let guard = REGIONS.lock().unwrap();
                 guard
                     .as_ref()
-                    .map(|r| r.rects.iter().any(|rc| in_rect(wx, wy, rc)))
-                    .unwrap_or(false)
+                    .map(|r| (r.rects.iter().any(|rc| in_rect(wx, wy, rc)), r.win_w))
+                    .unwrap_or((false, 1200.0))
             };
             // 精细穿透（与 CGEventTap 分支对齐）：只拦截卡片命中区 / 覆盖层 / 面板内按住
             // 左键拖拽，其余区域一律透传下方窗口。不再用「面板显示即整条不可穿透」，
@@ -1021,12 +1082,7 @@ fn start_macos_poll(app: AppHandle) {
                     let _ = tx.send(Msg::Capture(capture));
                 }
             }
-            if PANEL_HOVER.load(Ordering::SeqCst) != in_win {
-                PANEL_HOVER.store(in_win, Ordering::SeqCst);
-                if let Some(tx) = TX.get() {
-                    let _ = tx.send(Msg::Hover(in_win));
-                }
-            }
+            set_panel_hover(hover_active(in_win, wx, win_w, hit, lbutton));
 
             // Dock 放大联动：面板显示时光标在条带内 → 转发逻辑坐标；离开 → None
             let mouse_pos = if REVEALED.load(Ordering::SeqCst) && in_win {
@@ -1219,7 +1275,8 @@ extern "C" fn cg_tap_callback(
         }
     }
 
-    let (in_win, hover_zone, edge_zone, drag_entered, hit, scrollable, revealed) = {
+    let over = OVERRIDE.load(Ordering::SeqCst);
+    let (in_win, hover_zone, edge_zone, drag_entered, hit, hover_inside, scrollable, revealed) = {
         let guard = REGIONS.lock().unwrap();
         match guard.as_ref() {
             Some(r) => {
@@ -1240,17 +1297,24 @@ extern "C" fn cg_tap_callback(
                     })
                     .unwrap_or(false);
                 let hit = r.rects.iter().any(|rc| in_rect(wx, wy, rc));
+                // 条带内滚轮（无论是否有内容可滚）都算在使用条带：保持悬停
+                if event_type == SCROLL_WHEEL && in_win && REVEALED.load(Ordering::SeqCst) {
+                    mark_wheel();
+                }
+                // 悬停判定用窗口坐标 wx（与 r.win_w 同坐标系），不用屏幕坐标 lx
+                let hover_inside = hover_active(in_win, wx, r.win_w, hit, lbutton);
                 (
                     in_win,
                     hover_zone,
                     edge_zone,
                     drag_entered,
                     hit,
+                    hover_inside,
                     r.scrollable,
                     REVEALED.load(Ordering::SeqCst),
                 )
             }
-            None => (false, false, false, false, false, false, false),
+            None => (false, false, false, false, false, false, false, false),
         }
     };
 
@@ -1299,16 +1363,12 @@ extern "C" fn cg_tap_callback(
 
     // 精细穿透：仅卡片命中区 / 覆盖层 / 面板内按住左键拖拽时截点击，其余透传下方窗口；
     // 面板收起（revealed=false）后一律穿透，残留的强制交互态也不例外
-    let over = OVERRIDE.load(Ordering::SeqCst);
     let capture = revealed && (over || hit || (lbutton && in_win));
     if CAPTURING.load(Ordering::SeqCst) != capture {
         CAPTURING.store(capture, Ordering::SeqCst);
         tx_send(Msg::Capture(capture));
     }
-    if PANEL_HOVER.load(Ordering::SeqCst) != in_win {
-        PANEL_HOVER.store(in_win, Ordering::SeqCst);
-        tx_send(Msg::Hover(in_win));
-    }
+    set_panel_hover(hover_inside);
 
     // Dock 放大联动
     let mouse_pos = if revealed && in_win {
