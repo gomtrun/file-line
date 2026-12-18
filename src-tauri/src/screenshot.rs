@@ -617,7 +617,8 @@ fn encode_png(img: &RgbaImage) -> Result<Vec<u8>, String> {
 }
 
 /// 确认框选：(x, y, w, h) 为冻结帧原始像素坐标；annot 为前端导出的标注层
-/// （无标注时为空）。裁剪 → 叠加标注 → 存 PNG 挂上绳子。
+/// （无标注时为空）。裁剪 → 叠加标注 → 写入剪贴板并挂上绳子
+/// （开启剪贴板监听时由 watcher 自动挂绳，否则直接存 PNG 挂绳，见 `clipboard::put_screenshot`）。
 #[tauri::command]
 pub fn screenshot_confirm(
     app: AppHandle,
@@ -630,8 +631,9 @@ pub fn screenshot_confirm(
     let cropped = compose(x, y, w, h, annot)?;
     close(&app);
     let png = encode_png(&cropped)?;
-    let path = clipboard::save_inbox_png_named(&app, &png, "截图").ok_or("save failed")?;
-    let _ = app.emit("clip-new", serde_json::json!({ "paths": [path] }));
+    if let Some(path) = clipboard::put_screenshot(&app, &png, &cropped)? {
+        let _ = app.emit("clip-new", serde_json::json!({ "paths": [path] }));
+    }
     Ok(())
 }
 

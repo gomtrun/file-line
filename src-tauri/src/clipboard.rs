@@ -13,6 +13,18 @@ use tauri::Manager;
 /// 自己写入剪贴板后的 sequence/change 计数，监听时跳过，避免回环。
 static SELF_SEQ: AtomicU32 = AtomicU32::new(0);
 
+/// 截图写入剪贴板后的 sequence/change 计数：watcher 读到这一次变化时，
+/// 存盘文件名用「截图」前缀（而非「剪贴板」）
+static SHOT_SEQ: AtomicU32 = AtomicU32::new(0);
+
+fn inbox_prefix(seq: u32) -> &'static str {
+    if seq != 0 && seq == SHOT_SEQ.load(Ordering::SeqCst) {
+        "截图"
+    } else {
+        "剪贴板"
+    }
+}
+
 /// 剪贴板监听总开关（托盘菜单「自动挂载图片」）：false 时 watcher
 /// 纯轮询空转，不读剪贴板内容。AtomicBool 免锁，watcher 线程热路径读取
 static WATCH_ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -38,11 +50,6 @@ fn is_image_ext(p: &str) -> bool {
         .and_then(|e| e.to_str())
         .map(|e| IMAGE_EXTS.contains(&e.to_ascii_lowercase().as_str()))
         .unwrap_or(false)
-}
-
-/// 把剪贴板位图保存到应用 inbox 目录，返回绝对路径。
-fn save_inbox_png(app: &AppHandle, png: &[u8]) -> Option<String> {
-    save_inbox_png_named(app, png, "剪贴板")
 }
 
 /// 同 save_inbox_png，文件名前缀可指定（截图用「截图」）
@@ -84,6 +91,12 @@ mod imp {
                     last = unsafe { GetClipboardSequenceNumber() };
                     continue;
                 }
+                if unsafe { GetClipboardSequenceNumber() } == last {
+                    continue;
+                }
+                // 剪贴板刚变化时，系统剪贴板历史（Win+V）会在随后一两百毫秒内打开剪贴板
+                // 读取内容；此时若被我们占着，这一条就不会进历史。先错开再读
+                std::thread::sleep(Duration::from_millis(300));
                 let seq = unsafe { GetClipboardSequenceNumber() };
                 if seq == 0 || seq == last {
                     continue;
@@ -92,7 +105,7 @@ mod imp {
                 if seq == SELF_SEQ.load(Ordering::SeqCst) as u32 {
                     continue;
                 }
-                match read_clipboard_images(&app) {
+                match read_clipboard_images(&app, inbox_prefix(seq)) {
                     Ok(paths) if !paths.is_empty() => {
                         let _ = app.emit("clip-new", serde_json::json!({ "paths": paths }));
                     }
@@ -102,16 +115,25 @@ mod imp {
         });
     }
 
-    fn read_clipboard_images(app: &AppHandle) -> Result<Vec<String>, String> {
-        unsafe {
+    /// 剪贴板里抓到的原始内容（在剪贴板打开期间只做拷贝）
+    enum Grabbed {
+        Files(Vec<String>),
+        /// 位图原始数据，按优先级（CF_DIBV5 → CF_DIB）
+        Dibs(Vec<Vec<u8>>),
+    }
+
+    fn read_clipboard_images(app: &AppHandle, prefix: &str) -> Result<Vec<String>, String> {
+        // 打开剪贴板期间只拷贝原始字节，立即关闭；转 PNG、存盘等耗时操作放到关闭之后，
+        // 避免长时间占用剪贴板导致别的程序（如 Win+V 剪贴板历史）读取失败
+        let grabbed = unsafe {
             if OpenClipboard(None).is_err() {
                 return Ok(vec![]);
             }
-            let result = (|| -> Result<Vec<String>, String> {
+            let g = (|| -> Option<Grabbed> {
                 // 密码管理器等标记为隐私的内容：跳过
                 if let Ok(fmt) = register_format("ExcludeClipboardContentFromMonitorProcessing") {
                     if fmt != 0 && IsClipboardFormatAvailable(fmt).is_ok() {
-                        return Ok(vec![]);
+                        return None;
                     }
                 }
                 // 1) 文件列表里的图片文件
@@ -133,38 +155,41 @@ mod imp {
                             }
                         }
                         if !files.is_empty() {
-                            return Ok(files);
+                            return Some(Grabbed::Files(files));
                         }
                     }
                 }
-                // 2) 位图数据
+                // 2) 位图数据：拷出来，关闭剪贴板后再解码
+                let mut dibs = Vec::new();
                 for fmt in [CF_DIBV5.0 as u32, CF_DIB.0 as u32] {
                     if !IsClipboardFormatAvailable(fmt).is_ok() {
                         continue;
                     }
                     let Ok(h) = GetClipboardData(fmt) else { continue };
-                    let (ptr, len) = match lock_global(HGLOBAL(h.0)) {
-                        Some(v) => v,
-                        None => continue,
-                    };
-                    if len == 0 || len > MAX_BYTES {
-                        let _ = GlobalUnlock(HGLOBAL(h.0));
-                        continue;
+                    let Some((ptr, len)) = lock_global(HGLOBAL(h.0)) else { continue };
+                    if len > 0 && len <= MAX_BYTES {
+                        dibs.push(std::slice::from_raw_parts(ptr as *const u8, len).to_vec());
                     }
-                    let dib = std::slice::from_raw_parts(ptr as *const u8, len);
-                    let r = dib_to_png(dib);
                     let _ = GlobalUnlock(HGLOBAL(h.0));
-                    if let Some(png) = r {
-                        let path = save_inbox_png(app, &png);
-                        if let Some(p) = path {
+                }
+                Some(Grabbed::Dibs(dibs))
+            })();
+            let _ = CloseClipboard();
+            g
+        };
+        match grabbed {
+            None => Ok(vec![]),
+            Some(Grabbed::Files(files)) => Ok(files),
+            Some(Grabbed::Dibs(dibs)) => {
+                for dib in dibs {
+                    if let Some(png) = dib_to_png(&dib) {
+                        if let Some(p) = save_inbox_png_named(app, &png, prefix) {
                             return Ok(vec![p]);
                         }
                     }
                 }
                 Ok(vec![])
-            })();
-            let _ = CloseClipboard();
-            result
+            }
         }
     }
 
@@ -221,6 +246,40 @@ mod imp {
             r?;
             SELF_SEQ.store(GetClipboardSequenceNumber(), Ordering::SeqCst);
             Ok(())
+        }
+    }
+
+    /// 截图写剪贴板：位图（"PNG" 格式 + CF_DIB），不带文件列表。
+    /// 返回写入后的剪贴板序列号
+    pub fn copy_image_to_clipboard(png: &[u8], rgba: &image::RgbaImage) -> Result<u32, String> {
+        unsafe {
+            // 剪贴板可能正被别的程序短暂占用：稍作重试
+            let mut opened = false;
+            for _ in 0..5 {
+                if OpenClipboard(None).is_ok() {
+                    opened = true;
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            if !opened {
+                return Err("无法打开剪贴板".into());
+            }
+            let r = (|| -> Result<(), String> {
+                EmptyClipboard().map_err(|e| e.to_string())?;
+                if let Some(fmt) = register_format("PNG").ok().filter(|f| *f != 0) {
+                    if let Some(h) = alloc_hglobal(png) {
+                        let _ = SetClipboardData(fmt, Some(HANDLE(h.0)));
+                    }
+                }
+                let dib = rgba_to_dib(rgba);
+                let h = alloc_hglobal(&dib).ok_or("内存分配失败")?;
+                SetClipboardData(CF_DIB.0 as u32, Some(HANDLE(h.0))).map_err(|e| e.to_string())?;
+                Ok(())
+            })();
+            let _ = CloseClipboard();
+            r?;
+            Ok(GetClipboardSequenceNumber())
         }
     }
 
@@ -373,6 +432,7 @@ mod imp {
     fn rgba_to_dib(img: &image::RgbaImage) -> Vec<u8> {
         let (w, h) = img.dimensions();
         let mut out = vec![0u8; 40 + (w * h * 4) as usize];
+        out[0..4].copy_from_slice(&40u32.to_le_bytes()); // biSize：缺了它 Win+V 历史等严格读取方会丢弃位图
         out[4..8].copy_from_slice(&(w as i32).to_le_bytes());
         out[8..12].copy_from_slice(&(h as i32).to_le_bytes());
         out[12..14].copy_from_slice(&1u16.to_le_bytes());
@@ -499,7 +559,7 @@ mod imp {
                 if c == SELF_SEQ.load(Ordering::SeqCst) as i64 {
                     continue;
                 }
-                match read_images(&app) {
+                match read_images(&app, inbox_prefix(c as u32)) {
                     Ok(paths) if !paths.is_empty() => {
                         let _ = app.emit("clip-new", serde_json::json!({ "paths": paths }));
                     }
@@ -510,7 +570,7 @@ mod imp {
     }
 
     /// 读取剪贴板：优先文件列表里的图片，其次 PNG/TIFF 位图。
-    fn read_images(app: &AppHandle) -> Result<Vec<String>, String> {
+    fn read_images(app: &AppHandle, prefix: &str) -> Result<Vec<String>, String> {
         // 1) 文件列表里的图片文件
         let files = filenames_on_pasteboard();
         let img_files: Vec<String> = files.into_iter().filter(|p| is_image_ext(p)).collect();
@@ -519,7 +579,7 @@ mod imp {
         }
         // 2) 位图数据（PNG / TIFF）→ 存盘后返回路径
         if let Some(bytes) = data_for_type(ns_string(PNG_TYPE)) {
-            if let Some(p) = save_inbox_png(app, &bytes) {
+            if let Some(p) = save_inbox_png_named(app, &bytes, prefix) {
                 return Ok(vec![p]);
             }
         }
@@ -530,7 +590,7 @@ mod imp {
                     .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
                     .is_ok()
                 {
-                    if let Some(p) = save_inbox_png(app, &png) {
+                    if let Some(p) = save_inbox_png_named(app, &png, prefix) {
                         return Ok(vec![p]);
                     }
                 }
@@ -570,6 +630,22 @@ mod imp {
         }
     }
 
+    /// 截图写剪贴板：仅 public.png 位图，不带文件列表。返回写入后的 changeCount
+    pub fn copy_image_to_clipboard(png: &[u8], _rgba: &image::RgbaImage) -> Result<u32, String> {
+        unsafe {
+            let board = pb();
+            let _: isize = msg_send![board, clearContents];
+            let pt = ns_string(PNG_TYPE);
+            let types_arr: *mut Object = msg_send![class!(NSArray), arrayWithObject: pt];
+            let _: isize =
+                msg_send![board, declareTypes: types_arr owner: std::ptr::null::<Object>()];
+            let data: *mut Object =
+                msg_send![class!(NSData), dataWithBytes: png.as_ptr() length: png.len()];
+            let _: () = msg_send![board, setData: data forType: pt];
+            Ok(change_count() as u32)
+        }
+    }
+
     /// 便笺单击复制：写入纯文本。
     pub fn copy_text_to_clipboard(text: &str) -> Result<(), String> {
         unsafe {
@@ -588,5 +664,23 @@ mod imp {
 }
 
 pub use imp::copy_file_to_clipboard;
+
+/// 截图确认：位图写入剪贴板，并保证挂上绳子（返回 Some(路径) = 已直接存盘，需调用方发 clip-new）。
+/// - 监听开启：只写剪贴板，由 watcher 读到后自动挂绳（文件名前缀「截图」）
+/// - 监听关闭 / 写剪贴板失败：直接存 inbox，并把本次写入标为自身写入，watcher 不重复挂
+pub fn put_screenshot(app: &AppHandle, png: &[u8], rgba: &image::RgbaImage) -> Result<Option<String>, String> {
+    let watching = watch_enabled();
+    match imp::copy_image_to_clipboard(png, rgba) {
+        Ok(seq) if watching => {
+            SHOT_SEQ.store(seq, Ordering::SeqCst);
+            return Ok(None);
+        }
+        Ok(seq) => SELF_SEQ.store(seq, Ordering::SeqCst),
+        Err(e) => eprintln!("screenshot clipboard: {e}"),
+    }
+    save_inbox_png_named(app, png, "截图")
+        .map(Some)
+        .ok_or_else(|| "save failed".into())
+}
 pub use imp::copy_text_to_clipboard;
 pub use imp::start_watcher;
